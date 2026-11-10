@@ -31,8 +31,11 @@ export interface CallRow {
   resumed?: boolean;
   reply: string;
   tools?: number;
+  /** Total input tokens (fresh + read from cache + written to cache); the parts are below. */
   in?: number;
   out?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
   usd?: number;
   failed?: string;
   /** Where the reply broke the prompt's own rules ("5 bullets, asked for 2-3"). */
@@ -46,7 +49,7 @@ export interface LinkRow {
 }
 
 export interface CallHandle {
-  usage(u: { inputTokens?: number; outputTokens?: number; costUsd?: number }): void;
+  usage(u: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number }): void;
   tool(): void;
   end(text: string, failed?: string): void;
   /** The message this call's reply became. */
@@ -97,7 +100,7 @@ export class CallLog {
     const n = ++this.n;
     const ts = Date.now();
     let tools = 0;
-    let usage: { inputTokens?: number; outputTokens?: number; costUsd?: number } = {};
+    let usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number; costUsd?: number } = {};
     const write = (row: object) => {
       try {
         appendFileSync(join(dir, "calls.jsonl"), JSON.stringify(row) + "\n");
@@ -126,6 +129,11 @@ export class CallLog {
           }
         } catch {}
         const problems = failed ? [] : checkReply(o.purpose, text);
+        // Total input: what the vendor reports as fresh input plus both cache directions. Claude's
+        // input_tokens is uncached only, so recording it alone makes a 30k-token turn look like 2.
+        const cacheRead = usage.cacheReadTokens ?? 0;
+        const cacheWrite = usage.cacheWriteTokens ?? 0;
+        const inTotal = usage.inputTokens !== undefined || cacheRead || cacheWrite ? (usage.inputTokens ?? 0) + cacheRead + cacheWrite : undefined;
         const row: CallRow = {
           n,
           ts,
@@ -141,8 +149,10 @@ export class CallLog {
           ...(o.resumed ? { resumed: true } : {}),
           reply: text,
           ...(tools ? { tools } : {}),
-          ...(usage.inputTokens !== undefined ? { in: usage.inputTokens } : {}),
+          ...(inTotal !== undefined ? { in: inTotal } : {}),
           ...(usage.outputTokens !== undefined ? { out: usage.outputTokens } : {}),
+          ...(cacheRead ? { cacheRead } : {}),
+          ...(cacheWrite ? { cacheWrite } : {}),
           ...(usage.costUsd !== undefined ? { usd: usage.costUsd } : {}),
           ...(failed ? { failed: failed.slice(0, 300) } : {}),
           ...(problems.length ? { problems } : {}),

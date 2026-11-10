@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { afterEach, describe, expect, it } from "vitest";
+import { readCalls } from "../src/improve/calls.js";
 import { kimiUsage } from "../src/transports/kimi.js";
 import { turnUsage } from "../src/transports/opencode.js";
 import { parseOpenUsage } from "../src/usage.js";
@@ -61,7 +62,7 @@ describe("Turn usage the CLIs keep to themselves", () => {
 
 describe("What a channel uses", () => {
   it("records each turn billed or at list price, splits sittings, and keeps old totals", async () => {
-    const r = rig({ member: () => "a reply", extra: () => [{ type: "usage", inputTokens: 1000, outputTokens: 100, cacheReadTokens: 1000 }] });
+    const r = rig({ member: () => "a reply", extra: () => [{ type: "usage", inputTokens: 1000, outputTokens: 100, cacheReadTokens: 1000, cacheWriteTokens: 500 }] });
     cleanup.push(r.closeAll);
     const room = r.create({ price: () => ({ input: 1, output: 2, billed: false }) });
     writeFileSync(join(room.store.dir, "spend.json"), JSON.stringify({ old: { input: 5, output: 5, usd: 0.5 } }));
@@ -72,10 +73,18 @@ describe("What a channel uses", () => {
     const first = room.usageReport();
     const rows = room.store.usageRows();
     expect(rows.length).toBeGreaterThan(0);
-    // A subscription turn has no bill, only what it would cost at list price (cache reads at a tenth).
-    expect(rows[0]).toMatchObject({ input: 1000, output: 100, cacheRead: 1000 });
+    // Input is the whole prompt (fresh + both cache directions), or a cached Claude turn would
+    // look like two tokens. A subscription turn has no bill, only list price (cache reads at a
+    // tenth, writes at 1.25x).
+    expect(rows[0]).toMatchObject({ input: 2500, output: 100, cacheRead: 1000, cacheWrite: 500 });
     expect(rows[0].usd).toBeUndefined();
-    expect(rows[0].listUsd).toBeCloseTo((1000 + 100 + 200) / 1e6, 10);
+    expect(rows[0].listUsd).toBeCloseTo((1000 + 100 + 625 + 200) / 1e6, 10);
+    expect(first.sitting.total).toMatchObject({
+      cacheRead: rows.reduce((n, x) => n + (x.cacheRead ?? 0), 0),
+      cacheWrite: rows.reduce((n, x) => n + (x.cacheWrite ?? 0), 0),
+    });
+    // The call log records the same split for the improvement report's token counts.
+    expect(readCalls(room.store.dir).calls.find((c) => c.purpose === "member")).toMatchObject({ in: 2500, out: 100, cacheRead: 1000, cacheWrite: 500 });
     expect(first.sitting).toMatchObject({ n: 1, quota: { claude: [{ label: "5h", used: 0.4 }] } });
     expect(first.sitting.total.turns).toBe(rows.length);
     expect(first.channel.legacy).toMatchObject({ usd: 0.5 });

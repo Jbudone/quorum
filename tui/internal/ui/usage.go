@@ -200,14 +200,14 @@ func usageTable(th theme.Theme, w int, title string, rows []rpc.UsageLine, where
 		if l.ListUSD > 0 {
 			api = fmtUSD(l.ListUSD)
 		}
-		out = append(out, ansi.Truncate(cols(l.ID, strings.TrimSpace(l.CLI+" "+l.Model), fmt.Sprint(l.Turns), fmtTok(l.Input), fmtTok(l.Output), fmtTok(l.CacheRead), billed, api), w, "…"))
+		out = append(out, ansi.Truncate(cols(l.ID, strings.TrimSpace(l.CLI+" "+l.Model), fmt.Sprint(l.Turns), fmtTok(l.Input), fmtTok(l.Output), fmtTok(l.CacheRead+l.CacheWrite), billed, api), w, "…"))
 	}
 	return append(out, "")
 }
 
 func totalLine(th theme.Theme, t rpc.Tally) string {
 	parts := []string{fg(th.Text).Bold(true).Render(fmtUSD(t.USD)) + fg(th.Muted).Render(" billed"), fg(th.Text).Bold(true).Render("≈"+fmtUSD(t.ListUSD)) + fg(th.Muted).Render(" at API prices")}
-	parts = append(parts, fg(th.Muted).Render(fmt.Sprintf("%s in · %s out · %s cached · %d turns", fmtTok(t.Input), fmtTok(t.Output), fmtTok(t.CacheRead), t.Turns)))
+	parts = append(parts, fg(th.Muted).Render(fmt.Sprintf("%s in · %s out · %s cached · %d turns", fmtTok(t.Input), fmtTok(t.Output), fmtTok(t.CacheRead+t.CacheWrite), t.Turns)))
 	return strings.Join(parts, fg(th.Subtle).Render("  ·  "))
 }
 

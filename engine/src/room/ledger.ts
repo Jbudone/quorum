@@ -16,6 +16,7 @@ export interface UsageRow {
   role: "member" | "support";
   cli: string;
   model?: string;
+  /** Total input tokens (fresh + cache read + cache write); the cache parts are separate fields. */
   input: number;
   output: number;
   cacheRead?: number;
@@ -39,6 +40,7 @@ export interface Tally {
   input: number;
   output: number;
   cacheRead: number;
+  cacheWrite: number;
   usd: number;
   listUsd: number;
 }
@@ -67,20 +69,21 @@ export interface UsageReport {
   project?: UsageScope;
 }
 
-export const zero = (): Tally => ({ turns: 0, input: 0, output: 0, cacheRead: 0, usd: 0, listUsd: 0 });
+export const zero = (): Tally => ({ turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, listUsd: 0 });
 
 function add<T extends Tally>(t: T, r: UsageRow): T {
   t.turns++;
   t.input += r.input;
   t.output += r.output;
   t.cacheRead += r.cacheRead ?? 0;
+  t.cacheWrite += r.cacheWrite ?? 0;
   t.usd += r.usd ?? 0;
   t.listUsd += r.listUsd ?? r.usd ?? 0;
   return t;
 }
 
 function merge(a: Tally, b: Tally): Tally {
-  return { turns: a.turns + b.turns, input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, usd: a.usd + b.usd, listUsd: a.listUsd + b.listUsd };
+  return { turns: a.turns + b.turns, input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, usd: a.usd + b.usd, listUsd: a.listUsd + b.listUsd };
 }
 
 /** Spend.json's running totals, from before turns were recorded one by one. */

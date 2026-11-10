@@ -184,15 +184,16 @@ type (
 		Name   string `json:"name"`
 		Thread int    `json:"thread"`
 	}
-	// Tally is usage added up: tokens, what was billed (pay-per-token harnesses) and what it would
-	// cost at API list prices (every harness).
+	// Tally is usage added up: tokens (input counts everything the prompt held, fresh and cached),
+	// what was billed (pay-per-token harnesses) and what it would cost at API list prices.
 	Tally struct {
-		Turns     int     `json:"turns"`
-		Input     int     `json:"input"`
-		Output    int     `json:"output"`
-		CacheRead int     `json:"cacheRead"`
-		USD       float64 `json:"usd"`
-		ListUSD   float64 `json:"listUsd"`
+		Turns      int     `json:"turns"`
+		Input      int     `json:"input"`
+		Output     int     `json:"output"`
+		CacheRead  int     `json:"cacheRead"`
+		CacheWrite int     `json:"cacheWrite"`
+		USD        float64 `json:"usd"`
+		ListUSD    float64 `json:"listUsd"`
 	}
 	// UsageLine is one member, support role, model or channel's share.
 	UsageLine struct {

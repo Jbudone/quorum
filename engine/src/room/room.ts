@@ -1785,15 +1785,18 @@ export class Room {
 
   /** Records a turn's usage: billed when its harness charges per token, and at list price either way. */
   private spent(agent: string, spec: { cli: CliName; model?: string }, e: Extract<AgentEvent, { type: "usage" }>): void {
-    const input = e.inputTokens ?? 0;
-    const output = e.outputTokens ?? 0;
+    // Transports report fresh input separately from both cache directions; the ledger's `input` is
+    // the whole prompt's size (fresh + cache), or a cached Claude turn would look like 2 tokens.
+    const fresh = e.inputTokens ?? 0;
     const cacheRead = e.cacheReadTokens ?? 0;
     const cacheWrite = e.cacheWriteTokens ?? 0;
-    if (!input && !output && !cacheRead && e.costUsd === undefined) return;
+    const input = fresh + cacheRead + cacheWrite;
+    const output = e.outputTokens ?? 0;
+    if (!input && !output && e.costUsd === undefined) return;
     const model = spec.model || this.o.defaultModel?.(spec.cli);
     const p = this.o.price?.(spec.cli, model);
     // Cache reads cost a tenth of fresh input and writes a quarter more, as most providers price them.
-    const list = p ? (input * p.input + cacheRead * p.input * 0.1 + cacheWrite * p.input * 1.25 + output * p.output) / 1e6 : undefined;
+    const list = p ? (fresh * p.input + cacheRead * p.input * 0.1 + cacheWrite * p.input * 1.25 + output * p.output) / 1e6 : undefined;
     const billed = p?.billed ?? METERED_CLIS.has(spec.cli);
     const id = agent.split("@")[0]; // a side thread counts toward its member
     const usd = billed ? (e.costUsd ?? list) : undefined;
