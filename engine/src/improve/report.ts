@@ -76,6 +76,8 @@ const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
 };
+/** A rate from fewer calls says more about luck than about the prompt. */
+const MIN_CALLS = 10;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 const generic = (p: string) => p.replace(/\d+/g, "N");
 
@@ -202,18 +204,22 @@ export function analyze(dirs: string[], o: { since?: number } = {}): Health {
   const add = (purpose: Finding["purpose"], level: Finding["level"], text: string) => findings.push({ purpose, level, text });
   for (const s of purposes) {
     const v = s.versions[s.versions.length - 1];
-    if (v.calls >= 5) {
+    if (v.calls >= MIN_CALLS) {
       const off = v.offFormat / v.calls;
       if (off >= 0.2) {
         const top = v.problems.slice(0, 2).map(([pr, n]) => `${pr} (${n})`).join("; ");
-        add(s.purpose, off >= 0.4 ? "poor" : "watch", `${v.offFormat} of ${v.calls} replies broke the prompt's rules: ${top}.`);
+        // What came of the prompt outranks its shape: if the human keeps accepting what it
+        // suggests, off-format replies are a note, not a fire.
+        const out = outcomes.get(`${s.purpose} ${v.version}`);
+        const worked = !!out && out.accepted + out.declined >= 4 && out.accepted > out.declined;
+        add(s.purpose, off >= 0.4 && !worked ? "poor" : "watch", `${v.offFormat} of ${v.calls} replies broke the prompt's rules: ${top}.${worked ? ` The human still accepted ${out!.accepted} of ${out!.accepted + out!.declined} suggestions it made, so this is shape, not substance.` : ""}`);
       }
       if (v.failed / v.calls >= 0.15) add(s.purpose, "watch", `${v.failed} of ${v.calls} calls failed.`);
       if (INTERACTIVE.has(s.purpose) && v.medianMs > 12_000) add(s.purpose, "watch", `The human waits on this, and it takes ${Math.round(v.medianMs / 1000)}s at the median.`);
     }
     // A prompt edit: compare its replies before and after.
     const prev = s.versions.length > 1 ? s.versions[s.versions.length - 2] : undefined;
-    if (prev && prev.calls >= 5 && v.calls >= 5) {
+    if (prev && prev.calls >= MIN_CALLS && v.calls >= MIN_CALLS) {
       const a = pct(prev.offFormat, prev.calls);
       const b = pct(v.offFormat, v.calls);
       if (b - a >= 15) add(s.purpose, "poor", `Got worse after the prompt changed (${prev.version} → ${v.version}): off-format ${a}% → ${b}%.`);
@@ -247,7 +253,7 @@ export function formatHealth(h: Health, o: { title?: string; examples?: boolean 
   const out = [
     `# ${o.title ?? "Prompt health"}`,
     "",
-    `${h.calls} calls in ${h.rooms.filter((r) => r.calls).length} channels (${projects.join(", ")}) since ${day(h.since!)}. A version is a fingerprint of the code that writes that prompt, so it changes only when the prompt is edited.`,
+    `${h.calls} calls in ${h.rooms.filter((r) => r.calls).length} channels (${projects.join(", ")}) since ${day(h.since!)}. A version is a fingerprint of the code that writes that prompt, so it changes only when the prompt is edited. Versions with fewer than ${MIN_CALLS} calls show "too few" instead of a rate: one unlucky reply shouldn't flag a prompt.`,
     "",
     "## Findings",
     "",
@@ -258,10 +264,10 @@ export function formatHealth(h: Health, o: { title?: string; examples?: boolean 
     "| prompt | version | calls | failed | off-format | median | tokens in/out |",
     "|---|---|---|---|---|---|---|",
     ...h.purposes.flatMap((s) =>
-      s.versions.map(
-        (v, i) =>
-          `| ${i === s.versions.length - 1 ? `**${s.purpose}**` : s.purpose} | ${v.version}${v.current ? " (now)" : ""} | ${v.calls} | ${v.failed} | ${v.offFormat ? `${pct(v.offFormat, v.calls)}%` : "–"} | ${(v.medianMs / 1000).toFixed(1)}s | ${k(v.tokensIn)} / ${k(v.tokensOut)} |`,
-      ),
+      s.versions.map((v, i) => {
+        const off = v.calls < MIN_CALLS ? (v.offFormat ? "too few" : "–") : v.offFormat ? `${pct(v.offFormat, v.calls)}%` : "–";
+        return `| ${i === s.versions.length - 1 ? `**${s.purpose}**` : s.purpose} | ${v.version}${v.current ? " (now)" : ""} | ${v.calls} | ${v.failed} | ${off} | ${(v.medianMs / 1000).toFixed(1)}s | ${k(v.tokensIn)} / ${k(v.tokensOut)} |`;
+      }),
     ),
     "",
   ];

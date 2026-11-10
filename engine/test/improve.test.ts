@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readCalls, type CallRow } from "../src/improve/calls.js";
+import { readCalls, stateDir, type CallRow } from "../src/improve/calls.js";
 import { checkReply, fingerprint } from "../src/improve/purposes.js";
 import { analyze, autoReport, diagnosePrompt, formatHealth } from "../src/improve/report.js";
 import { messages, rig } from "./roomRig.js";
@@ -75,20 +75,34 @@ describe("the prompt-health report", () => {
   it("flags a prompt whose replies break its rules, and shows a prompt edit helped", () => {
     const bad = (v: string) => row({ purpose: "card", version: v, problems: ["5 bullets, asked for two or three"] });
     const ok = (v: string) => row({ purpose: "card", version: v });
-    const before = roomDir([bad("v1"), bad("v1"), bad("v1"), bad("v1"), ok("v1"), bad("v2"), ok("v2"), ok("v2"), ok("v2"), ok("v2")]);
+    const batch = (v: string, nBad: number, nOk: number) => [...Array.from({ length: nBad }, () => bad(v)), ...Array.from({ length: nOk }, () => ok(v))];
+    // Ten calls per version: below that a rate says more about luck than the prompt. The off-format
+    // finding reads the latest version; the comparison needs both sides at ten.
+    const before = roomDir([...batch("v1", 9, 1), ...batch("v2", 3, 7)]);
     const h = analyze([before]);
     const card = h.purposes.find((p) => p.purpose === "card")!;
-    expect(card.versions.map((v) => [v.version, v.calls, v.offFormat])).toEqual([["v1", 5, 4], ["v2", 5, 1]]);
-    expect(card.versions[0].problems).toEqual([["N bullets, asked for two or three", 4]]);
-    expect(h.findings).toContainEqual({ purpose: "card", level: "ok", text: "Improved after the prompt changed (v1 → v2): off-format 80% → 20%." });
-    expect(h.findings).toContainEqual(expect.objectContaining({ purpose: "card", level: "watch" }));
+    expect(card.versions.map((v) => [v.version, v.calls, v.offFormat])).toEqual([["v1", 10, 9], ["v2", 10, 3]]);
+    expect(card.versions[0].problems).toEqual([["N bullets, asked for two or three", 9]]);
+    expect(h.findings).toContainEqual({ purpose: "card", level: "ok", text: "Improved after the prompt changed (v1 → v2): off-format 90% → 30%." });
+    expect(h.findings).toContainEqual({ purpose: "card", level: "watch", text: "3 of 10 replies broke the prompt's rules: N bullets, asked for two or three (3)." });
     const md = formatHealth(h);
-    expect(md).toMatch(/\| \*\*card\*\* \| v2 \| 5 \| 0 \| 20% \|/);
+    expect(md).toMatch(/\| \*\*card\*\* \| v2 \| 10 \| 0 \| 30% \|/);
     expect(md).toMatch(/engine\/src\/room\/floor.ts highlightCardPrompt/);
     expect(diagnosePrompt(h)).toMatch(/## card: the hover card/);
 
-    const worse = roomDir([ok("v1"), ok("v1"), ok("v1"), ok("v1"), ok("v1"), bad("v2"), bad("v2"), bad("v2"), ok("v2"), ok("v2")]);
+    const worse = roomDir([...batch("v1", 0, 10), ...batch("v2", 6, 4)]);
     expect(analyze([worse]).findings).toContainEqual({ purpose: "card", level: "poor", text: "Got worse after the prompt changed (v1 → v2): off-format 0% → 60%." });
+  });
+
+
+  it("keeps a mostly-accepted prompt at watch, not poor, however its replies are shaped", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => row({ purpose: "assistant.watch", version: "v9", ts: 1_000_000 + i * 1000, problems: ['unknown action ">> fire"'] }));
+    const dir = roomDir(rows, [1, 2, 3, 4, 5].flatMap((id) => [{ type: "suggestion", id, from: "assistant", action: "add", args: [], why: "" }, { type: "suggestion.resolved", id, accepted: id <= 4 }]));
+    const h = analyze([dir]);
+    expect(h.findings).toContainEqual(
+      expect.objectContaining({ purpose: "assistant.watch", level: "watch", text: expect.stringMatching(/12 of 12 replies broke the prompt's rules.*The human still accepted 4 of 5 suggestions/) }),
+    );
+    expect(h.findings.find((f) => f.purpose === "assistant.watch")?.level).not.toBe("poor");
   });
 
   it("credits suggestions to the assistant's prompt, counts passes against the floor, and quotes pushback", () => {
@@ -125,5 +139,23 @@ describe("the prompt-health report", () => {
     expect(autoReport({ now: day + 3 * 86_400_000, root, rooms: [dir] })).toBeDefined();
     expect(mail()).toHaveLength(1);
     expect(existsSync(join(root, ".quorum", "mail", "README.md"))).toBe(true);
+  });
+
+  it("does not flag a prompt on a handful of calls, and does not mail about one", () => {
+    const bad = () => row({ purpose: "card", problems: ["5 bullets, asked for two or three"] });
+    const h = analyze([roomDir([bad(), bad(), bad(), row({ purpose: "card" })])]);
+    expect(h.findings.filter((f) => f.purpose === "card")).toEqual([]);
+    expect(formatHealth(h)).toMatch(/\| \*\*card\*\* \| v1 \| 4 \| 0 \| too few \|/);
+
+    // Enough new calls for the daily report, but the only off-format prompt has too few: no mail.
+    // (The daily-report test above left its own last-run marker in the sandboxed state dir.)
+    rmSync(join(stateDir(), "improve", "last.json"), { force: true });
+    const filler = Array.from({ length: 36 }, (_, i) => row({ purpose: "member", agent: "kimi", role: "member", ts: 3_000_000 + i * 1000, reply: "A view." }));
+    const dir = roomDir([bad(), bad(), bad(), row({ purpose: "card" }), ...filler].map((r, i) => ({ ...r, n: i + 1 })));
+    const root = mkdtempSync(join(tmpdir(), "quorum-src-"));
+    mkdirSync(join(root, "engine", "src", "improve"), { recursive: true });
+    expect(autoReport({ now: Date.parse("2026-11-08T12:00:00Z"), root, rooms: [dir] })).toBeDefined();
+    const mail = join(root, ".quorum", "mail");
+    expect(existsSync(mail) ? readdirSync(mail).filter((f) => f.endsWith(".md") && f !== "README.md") : []).toEqual([]);
   });
 });
