@@ -212,7 +212,8 @@ describe("pausing", () => {
     expect(es.filter((e) => e.type === "turn.aborted")).toEqual([]);
     const paused = es.findIndex((e) => e.type === "paused");
     expect(es.slice(0, paused).filter((e) => e.type === "message" && e.from !== "human").length).toBe(2);
-    expect(es[paused]).toMatchObject({ reason: "assistant: converged" });
+    // The pick that never got its turn stays owed, and the pause says so.
+    expect(es[paused]).toMatchObject({ reason: expect.stringMatching(/^assistant: converged — flagged: 1 question still owed \(#6 to (?:arch|skeptic)\)$/) });
   });
 
   it("the human's pause cuts turns off at once, and says so in the log", async () => {

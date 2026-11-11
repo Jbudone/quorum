@@ -152,6 +152,60 @@ describe("Room floor", () => {
     expect(messages(again).at(-1)).toMatchObject({ from: "arch", text: "a long considered reply" });
   });
 
+  it("flags an assistant's convergence pause when decisions aren't saved or answers are owed", async () => {
+    // arch answers and the floor's tag marks it a decision; skeptic is asked privately but its
+    // turn fails, so its question stays owed. Nothing is saved to a document. The assistant
+    // watches quietly first, then declares convergence on its next look.
+    const r = setup({
+      floor: (c) => [{ agent: "arch", replyTo: c.fresh.at(-1)!.seq, why: "a view" }],
+      assistant: ["NOTHING", "We look done.\n>> pause: converged at last"],
+      member: (a) => (a === "arch" ? "a decision lands" : "PASS"),
+    });
+    // Only skeptic's transport fails; everything else keeps the rig's scripted behaviour.
+    const base = r.transports;
+    const failing = (spec: { id: string }): AgentTransport => ({
+      id: spec.id,
+      async *send(): AsyncIterable<AgentEvent> {
+        yield { type: "error", message: "connection reset" };
+      },
+    });
+    const room = r.create({ transports: (spec) => (spec.id === "skeptic" ? failing(spec) : base(spec)), agents: AGENTS.slice(0, 2) });
+    room.resume();
+    await room.settled();
+    const decision = messages(room).find((e) => e.type === "message" && e.from === "arch")!;
+    room.store.append({ type: "tags", items: [{ seq: decision.seq, from: "arch", kind: "decision", headline: "settled the shape" }] });
+    const dm = room.post("a private take, please", "skeptic");
+    await room.settled();
+    expect(room.openQuestions().map((q) => [q.agent, q.replyTo])).toEqual([["skeptic", dm.seq]]);
+
+    // Nothing new happens; the assistant looks again at the quiet room and pauses it.
+    room.watch("the room went quiet");
+    await room.settled();
+    expect(room.state).toBe("paused");
+    expect(room.store.events().find((e) => e.type === "paused")).toMatchObject({
+      reason: `assistant: converged at last — flagged: 1 decision not yet in a saved document (no document saved yet); 1 question still owed (#${dm.seq} to skeptic)`,
+    });
+  });
+
+  it("leaves the assistant's pause clean once every decision is saved and nothing is owed", async () => {
+    const r = setup({
+      floor: (c) => [{ agent: "arch", replyTo: c.fresh.at(-1)!.seq, why: "a view" }],
+      assistant: ["NOTHING", "Rounded off.\n>> pause: round closed"],
+    });
+    const room = r.create({ agents: AGENTS.slice(0, 1) });
+    room.resume();
+    await room.settled();
+    const decision = messages(room).find((e) => e.type === "message" && e.from === "arch")!;
+    room.store.append({ type: "tags", items: [{ seq: decision.seq, from: "arch", kind: "decision", headline: "settled the shape" }] });
+    room.store.append({ type: "doc.revised", slug: "plan", version: 1, kind: "plan", by: "scribe" });
+    await room.ask("done?");
+    expect(room.store.events().find((e) => e.type === "paused")).toMatchObject({ reason: "assistant: round closed" });
+    // A pause the human or the engine asked for is never touched.
+    room.resume();
+    room.pause("my own look");
+    expect(room.store.events().filter((e) => e.type === "paused").at(-1)).toMatchObject({ reason: "my own look" });
+  });
+
   it("marks a cut-off turn with its invocation, question, partial usage and the pause that caused it", async () => {
     // A slow transport that reports usage mid-turn, so the pause lands after partial usage.
     const r = setup({ floor: () => [{ agent: "arch", replyTo: 3, why: "the opening" }] });

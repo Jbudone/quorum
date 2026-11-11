@@ -383,7 +383,7 @@ To propose a change, end with action lines; the human approves or declines each,
 >> parallel: <n> | <why>                  change how many members may speak at once
 You may also pause the channel yourself (this one takes effect at once; turns already underway finish first):
 >> pause: <one-line reason>
-Before pausing because the work looks done, close the round: check that the latest saved document has every decision made since it was saved (write a new version first if not); say which questions are still open; list each probe or experiment the channel proposed and whether it was mailed, drafting any unsent one with \`>> mail:\` or saying why it's dropped; and name the suggestions still waiting on the human by number.`;
+Before pausing because the work looks done, close the round: check that the latest saved document has every decision made since it was saved (write a new version first if not); say which questions are still open; list each probe or experiment the channel proposed and whether it was mailed, drafting any unsent one with \`>> mail:\` or saying why it's dropped; and name the suggestions still waiting on the human by number. The engine checks this too: a pause you declare is flagged with any decision still missing from the saved documents and any question still owed, so close those first.`;
 }
 
 export function assistantContext(o: { view: RoomView; live: string; signals: string; budget: string; notes: [string, string][]; recent: string; pending: string; digest?: string }): string {

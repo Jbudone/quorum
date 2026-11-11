@@ -930,9 +930,31 @@ export class Room {
    */
   pauseAfterTurns(reason: string): void {
     if (this._state === "paused") return;
-    if (!this.running.size) return this.pause(reason);
+    if (!this.running.size) return this.pause(this.closeoutFlagged(reason));
     this.pauseWhenDone = reason;
     this.emitStatus();
+  }
+
+  /**
+   * The engine's check on a pause the assistant declares because the work looks done: the record
+   * must carry every decision, and no required answer may still be owed. A lagging record or an
+   * open question flags the pause's reason (the human sees it in the pause bar, the assistant in
+   * the live status) instead of refusing it; the human's and the engine's own pauses are never
+   * touched. Checked when the pause actually lands, so decisions made while turns drain count.
+   */
+  private closeoutFlagged(reason: string): string {
+    if (!reason.startsWith("assistant: ")) return reason;
+    const events = this.store.events();
+    const saved = events.filter((e): e is Extract<RoomEvent, { type: "doc.revised" }> => e.type === "doc.revised").at(-1);
+    const since = saved?.seq ?? 0;
+    const decisions = new Set(events.flatMap((e) => (e.type === "tags" ? e.items.filter((t) => t.kind === "decision" && t.seq > since).map((t) => t.seq) : [])));
+    const flags: string[] = [];
+    if (decisions.size)
+      flags.push(`${decisions.size} decision${decisions.size > 1 ? "s" : ""} not yet in a saved document${saved ? ` (last saved at #${saved.seq})` : " (no document saved yet)"}`);
+    const owed = this.openQuestions();
+    if (owed.length)
+      flags.push(`${owed.length} question${owed.length > 1 ? "s" : ""} still owed (${owed.slice(0, 3).map((q) => `#${q.replyTo} to ${q.agent}`).join(", ")}${owed.length > 3 ? " …" : ""})`);
+    return flags.length ? `${reason} — flagged: ${flags.join("; ")}` : reason;
   }
 
   /** Stops waking members and aborts turns underway; aborted turns are redone after resume(). */
@@ -1670,7 +1692,7 @@ export class Room {
     // A pause can land while the floor is deciding; once it's done, the room is settled.
     if (this._state === "paused") return this.settle();
     if (this.pauseWhenDone) {
-      if (!this.running.size) this.pause(this.pauseWhenDone);
+      if (!this.running.size) this.pause(this.closeoutFlagged(this.pauseWhenDone));
       else this.emitStatus();
       return;
     }
