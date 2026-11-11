@@ -13,7 +13,31 @@ export interface FloorPick {
   thread?: number;
 }
 
-/** What the floor decided: who speaks, and what each new message did to the discussion. */
+/**
+ * A question the room owes an answer to, kept from the first pick until it is settled, so the
+ * floor re-picking it changes nothing and retargeting the member doesn't drop it. One per member
+ * and asking message: the ID is stable across repeats.
+ */
+export interface Question {
+  id: number;
+  /** The message that asks it. */
+  replyTo: number;
+  agent: string;
+  /** Why the member was picked, kept so an interrupted question can be re-offered in the same words. */
+  why: string;
+  /** Where the reply goes privately (a DM gets a DM back). */
+  to?: string;
+  thread?: number;
+  status: "queued" | "running" | "answered" | "waived" | "superseded";
+  /** When the question was first asked, for wait age. */
+  asked: string;
+  /** The human or the Chair asked directly: it goes ahead of the rest of the queue. */
+  direct?: boolean;
+  /** The message that answered it. */
+  answeredBy?: number;
+}
+
+/** What the floor decided: who speaks, and what each message did to the discussion. */
 export interface FloorDecision {
   picks: FloorPick[];
   tags: MessageTag[];
@@ -27,6 +51,8 @@ export interface FloorContext {
   speaking: string[];
   /** Members already queued to speak; picking them again adds nothing. */
   queued?: string[];
+  /** Questions the room still owes an answer to, whatever else has happened since. */
+  owed?: Question[];
   /** Messages since the floor last decided. */
   fresh: readonly RoomEvent[];
   /** Earlier public conversation, for context. */
@@ -61,15 +87,29 @@ export function mentioned(e: RoomEvent, members: string[]): string[] {
 
 export const FLOOR_SYSTEM = `You run the floor of a discussion between AI agents and a human. After each new message you decide who, if anyone, should speak next, from the transcript you're given alone: never call tools or read files. You never speak in the discussion yourself. You answer with JSON only.`;
 
+/** How long a question has waited, in plain minutes, hours or days. */
+const waited = (iso: string, now = Date.now()): string => {
+  const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  return m < 60 ? `${m}m` : m < 2880 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+};
+
 export function floorPrompt(c: FloorContext): string {
   const roster = c.members.map((m) => `- ${m.id}: ${m.role}${c.speaking.includes(m.id) ? " (speaking right now)" : c.queued?.includes(m.id) ? " (already queued to speak)" : ""}`).join("\n");
+  const owed = c.owed?.filter((q) => (q.thread ?? 0) === (c.thread ?? 0)) ?? [];
+  const owedList = owed.length
+    ? [
+        "Questions the room still owes an answer to. Each is already queued or being answered — picking its member for it again does nothing:",
+        ...owed.map((q) => `- #${q.replyTo} to ${q.agent}${q.direct ? ", asked directly by the human or the Chair" : ""}: waiting ${waited(q.asked)}`),
+      ].join("\n")
+    : "";
   return [
     describeRoom(c.view),
     `Members:\n${roster}`,
     c.thread ? `This is a side thread hanging off message #${c.thread}; decide only for the thread.` : "",
     c.recent.length ? `Earlier${c.thread ? " in the thread" : " in the room"}:\n\n${renderEvents(c.recent, c.view.focus)}` : "",
     `New since you last decided:\n\n${renderEvents(c.fresh, c.view.focus)}`,
-    `Who should speak next? Pick a member only when they have something genuinely new to add: their expertise is needed, a claim they can check or challenge, a question aimed at them, or a flaw they would catch. Several members may speak at once when each has something different to say (at most ${c.max}). A member named with @ by another member is a strong hint, not an obligation: skip them when the room already agrees or the question was answered. Do not pick someone just to agree or restate. Do not pick the author of the latest message unless someone asked them something. Do not pick a member who is speaking right now or already queued unless a new message asks them a direct question. Silence is fine: when the point is settled, the room is circling, or it is waiting on the human, pick nobody.`,
+    owedList,
+    `Who should speak next? Pick a member only when they have something genuinely new to add: their expertise is needed, a claim they can check or challenge, a question aimed at them, or a flaw they would catch. Several members may speak at once when each has something different to say (at most ${c.max}). A member named with @ by another member is a strong hint, not an obligation: skip them when the room already agrees or the question was answered. Do not pick someone just to agree or restate. Do not pick the author of the latest message unless someone asked them something. Do not pick a member who is speaking right now or already queued unless a new message asks them a direct question, and do not pick anyone for a question already listed as owed: it is not forgotten, only not its turn yet. Silence is fine: when the point is settled, the room is circling, or it is waiting on the human, pick nobody.`,
     `Also tag each new message for the human's dashboard: what it did to the discussion (one of ${TAG_KINDS.join(", ")}), a headline of at most eight words, and for a critique whom it challenges, for a concession whose point was accepted. "decision" means the room settled something. For the few messages that change the discussion (a flaw that breaks a plan, new evidence, a genuinely new approach, a question settled), add a gist: what the member did, glanceable in a second, at most six plain words, starting with a past-tense verb and without their name, like "found resize deletes content" or "proposed intent checks on edits". No lists, no IDs, no jargon. Leave the gist out for agreement, restating, small points and questions; most messages have none.`,
     `Answer with JSON only, in this shape:
 {"speak": [{"member": "<id>", "reply_to": <message number they answer>, "why": "<what they should bring, in a few words>"}],

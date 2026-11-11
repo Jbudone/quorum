@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RoomEmit } from "../src/room/room.js";
+import { floorPrompt, type FloorContext } from "../src/room/floor.js";
 import { RoomStore, type RoomEvent } from "../src/room/store.js";
 import type { AgentEvent, AgentTransport } from "../src/transports/index.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -194,6 +195,112 @@ describe("Room floor", () => {
     expect(r.memberCalls()[0].opts?.sessionId).toBeUndefined();
     expect(r.memberCalls()[0].prompt).toContain("You are arch, a member of a Quorum room");
     expect(room.store.agentState("arch")).toMatchObject({ sessionId: "arch-session", sessionTurns: 1 });
+  });
+});
+
+describe("Question queue", () => {
+  it("makes repeated picks for one message a single obligation", async () => {
+    // The floor re-picks skeptic for the opening message after every new message, live-trial style.
+    const r = setup({ floor: () => [{ agent: "skeptic", replyTo: 3, why: "still owes the opening" }], member: (a) => (a === "skeptic" ? "an answer" : "PASS") });
+    const room = r.create({ agents: AGENTS.slice(0, 2) });
+    room.resume();
+    await room.settled();
+    expect(r.memberCalls().filter((c) => c.agent === "skeptic")).toHaveLength(1);
+    expect(room.openQuestions()).toEqual([]);
+    for (let i = 0; i < 3; i++) {
+      room.post(`nudge ${i}`);
+      await room.settled();
+    }
+    // Four picks for #3 produced one obligation: the settled question isn't re-asked.
+    expect(r.memberCalls().filter((c) => c.agent === "skeptic")).toHaveLength(1);
+    expect(messages(room).some((e) => e.type === "message" && e.from === "skeptic" && e.replyTo === 3)).toBe(true);
+  });
+
+  it("does not re-ask a question its member passed on", async () => {
+    const r = setup({ floor: () => [{ agent: "skeptic", replyTo: 3, why: "the opening" }], member: () => "PASS" });
+    const room = r.create({ agents: AGENTS.slice(0, 2) });
+    room.resume();
+    await room.settled();
+    expect(r.memberCalls().filter((c) => c.agent === "skeptic")).toHaveLength(1);
+    for (let i = 0; i < 2; i++) {
+      room.post(`nudge ${i}`);
+      await room.settled();
+    }
+    expect(r.memberCalls().filter((c) => c.agent === "skeptic")).toHaveLength(1);
+  });
+
+  it("keeps a question at its member when a newer ask retargets them", async () => {
+    // skeptic holds the only slot with a plain view; arch is queued on the opening question (#3).
+    // Mid-turn, the human @s arch directly: that replaces arch's queued turn, but the question
+    // survives, and once the direct ask is answered it is re-offered and answered too.
+    const r = setup({
+      floor: (c) => (c.fresh.some((e) => e.seq === 3) ? [{ agent: "skeptic", why: "a view to start" }, { agent: "arch", replyTo: 3, why: "the opening question" }] : []),
+      member: (a) => `${a} answers`,
+      delayMs: 80,
+    });
+    const room = r.create({ agents: AGENTS.slice(0, 2), parallel: 1 });
+    room.resume();
+    await new Promise((ok) => setTimeout(ok, 10));
+    room.post("@arch quick side question?");
+    await room.settled();
+    expect(r.memberCalls().filter((c) => c.agent === "arch").map((c) => c.prompt)).toEqual([expect.stringMatching(/human asked you directly/), expect.stringMatching(/to answer #3: the opening question/)]);
+    const arch = messages(room).filter((e) => e.type === "message" && e.from === "arch");
+    expect(arch.map((e) => e.replyTo)).toEqual([expect.any(Number), 3]);
+    expect(room.openQuestions()).toEqual([]);
+    // While the opening question waited, the floor deciding saw it owed (its status field is the
+    // live one, so it reads answered now that the room settled).
+    const owed = r.decisions.map((d) => d.owed ?? []).flat();
+    expect(owed.some((q) => q.agent === "arch" && q.replyTo === 3)).toBe(true);
+  });
+
+  it("shows the floor the questions owed, with their wait age", () => {
+    const ctx: FloorContext = {
+      view: { topic: "pick a cache", members: ["arch", "skeptic"], docs: [], topics: [] } as FloorContext["view"],
+      members: [{ id: "arch", role: "architect" }],
+      speaking: [],
+      owed: [
+        { id: 1, replyTo: 198, agent: "arch", why: "", status: "queued", asked: new Date(Date.now() - 14 * 60_000).toISOString(), direct: true },
+        { id: 2, replyTo: 180, agent: "skeptic", why: "", status: "running", asked: new Date(Date.now() - 2 * 3600_000).toISOString() },
+      ],
+      fresh: [],
+      recent: [],
+      max: 2,
+    };
+    const p = floorPrompt(ctx);
+    expect(p).toContain("Questions the room still owes an answer to");
+    expect(p).toContain("#198 to arch, asked directly by the human or the Chair: waiting 14m");
+    expect(p).toContain("#180 to skeptic: waiting 2h");
+    expect(p).toContain("do not pick anyone for a question already listed as owed");
+  });
+
+  it("answers a direct question from the human ahead of older queued turns", async () => {
+    const r = setup({
+      floor: (c) => (c.fresh.some((e) => e.seq === 3) ? [{ agent: "arch", replyTo: 3, why: "a view" }, { agent: "prag", replyTo: 3, why: "a view" }] : []),
+      member: () => "an answer",
+      delayMs: 50,
+    });
+    const room = r.create({ agents: AGENTS, parallel: 1 });
+    room.resume();
+    // While arch holds the only slot, the human asks skeptic directly; prag was queued first.
+    await new Promise((ok) => setTimeout(ok, 10));
+    room.post("@skeptic urgent question");
+    await room.settled();
+    expect(r.memberCalls().map((c) => c.agent)).toEqual(["arch", "skeptic", "prag"]);
+    expect(r.memberCalls()[1].prompt).toContain("human asked you directly");
+  });
+
+  it("settles a question when someone else answers its message", async () => {
+    const r = setup({ floor: () => [{ agent: "arch", replyTo: 3, why: "a view" }, { agent: "skeptic", replyTo: 3, why: "a view" }], member: (a) => `${a} answers` });
+    const room = r.create({ agents: AGENTS.slice(0, 2), parallel: 2 });
+    room.resume();
+    await room.settled();
+    expect(room.openQuestions()).toEqual([]);
+    room.post("anything else?");
+    await room.settled();
+    // The floor kept naming both for #3; both answered it once and no new obligation was created
+    // (whoever the fallback woke answered the new message instead).
+    expect(messages(room).filter((e) => e.type === "message" && e.replyTo === 3)).toHaveLength(2);
+    expect(room.openQuestions()).toEqual([]);
   });
 });
 

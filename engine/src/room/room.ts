@@ -8,7 +8,7 @@ import type { AgentEvent, AgentTransport, McpServerSpec } from "../transports/in
 import { ASSISTANT_BLOCKS, ASSISTANT_VERBS, CHAIR_VERBS, parseBlocks, parseDirectives, parseFileBlocks, type Directive } from "./directives.js";
 import { MAIL_POINTER, Mailbox, QUORUM } from "./mail.js";
 import { channelTerms, glossaryPrompt, noteTerms, parseGlossary, repoAdrs, type GlossaryEntry, type Said } from "./glossary.js";
-import { BidFloor, CARD_SYSTEM, shortGist, FLOOR_SYSTEM, GIST_WORDS, highlightCardPrompt, highlightsPrompt, mentioned, parseHighlights, type FloorPick, type FloorPolicy } from "./floor.js";
+import { BidFloor, CARD_SYSTEM, shortGist, FLOOR_SYSTEM, GIST_WORDS, highlightCardPrompt, highlightsPrompt, mentioned, parseHighlights, type FloorPick, type FloorPolicy, type Question } from "./floor.js";
 import {
   ASSISTANT_SYSTEM,
   accessNote,
@@ -245,6 +245,13 @@ export class Room {
   private readonly running = new Map<string, { agent: string; ctrl: AbortController; why: FloorReason }>();
   /** Turns the floor gave out that haven't started yet, by turn key. Saved, so a restart keeps them. */
   private readonly wants = new Map<string, Want>();
+  /**
+   * Questions the room owes an answer to, each from its first pick until it is answered, waived or
+   * superseded — beyond any one turn, so repeat picks change nothing and retargeting a member
+   * doesn't drop what they still owe. Saved with the wants, so a restart keeps them.
+   */
+  private readonly questions: Question[] = [];
+  private qidSeq = 0;
   private deciding = false;
   private floorDirty = false;
   private readonly floorPolicy: FloorPolicy;
@@ -296,6 +303,13 @@ export class Room {
     for (const a of store.config().agents) this.personas.set(a.id, personaFor(o.repo, a.persona, o.assetsDir));
     try {
       for (const [key, w] of JSON.parse(String(store.meta().wants ?? "[]")) as [string, Want][]) this.wants.set(key, { ...w, agent: w.agent ?? key });
+    } catch {}
+    try {
+      for (const q of JSON.parse(String(store.meta().questions ?? "[]")) as Question[]) {
+        if (!Number.isInteger(q.id) || !this.personas.has(q.agent)) continue;
+        this.questions.push(q);
+        this.qidSeq = Math.max(this.qidSeq, q.id);
+      }
     } catch {}
     this.floorPolicy = o.floor ?? new BidFloor((prompt, system, signal) => this.oneShot("floor", "floor", prompt, system, { signal }));
   }
@@ -362,6 +376,8 @@ export class Room {
 
   private log(body: RoomEventBody): RoomEvent {
     const e = this.store.append(body);
+    // Anyone answering a message settles the questions hanging off it, whoever they were asked to.
+    if (e.type === "message") for (const q of this.openQuestions()) if (q.replyTo === e.replyTo) this.settleQuestion(q.id, { answered: e.seq });
     this.emit({ event: "room.event", data: e });
     this.emitStatus();
     return e;
@@ -1147,6 +1163,7 @@ export class Room {
     this.leaving.add(id);
     for (const t of this.running.values()) if (t.agent === id) t.ctrl.abort();
     for (const [k, w] of this.wants) if (w.agent === id) this.wants.delete(k);
+    for (const q of this.openQuestions()) if (q.agent === id) this.settleQuestion(q.id, "superseded");
     let text: string | undefined;
     if (memo) {
       const st = this.store.agentState(id);
@@ -1433,7 +1450,11 @@ export class Room {
 
   private want(p: FloorPick | Want): void {
     if (!this.personas.has(p.agent) || this.leaving.has(p.agent)) return;
-    const { agent, why, replyTo, to, thread, snapshot } = p as Want;
+    const { agent, why, replyTo, to, thread, snapshot, direct } = p as Want;
+    // A pick that names a question joins the queue at the question, not the turn: repeats change
+    // nothing, and the question outlives this want (a later pick can retarget the member).
+    const q = replyTo ? this.questionFor(agent, replyTo, why, to, thread, direct) : undefined;
+    if (replyTo && !q) return; // already answered, waived or superseded: a repeat pick is a no-op
     this.wants.set(turnKey(agent, thread), {
       agent,
       why,
@@ -1441,7 +1462,63 @@ export class Room {
       ...(to ? { to } : {}),
       ...(thread ? { thread } : {}),
       ...(snapshot ? { snapshot } : {}),
+      ...(q ? { qid: q.id } : {}),
+      ...(direct ? { direct: true } : {}),
     });
+  }
+
+  /** The existing question for this member and asking message, or a new one. Settled ones return undefined. */
+  private questionFor(agent: string, replyTo: number, why: string, to?: string, thread?: number, direct?: boolean): Question | undefined {
+    const same = (q: Question) => q.agent === agent && q.replyTo === replyTo && (q.thread ?? 0) === (thread ?? 0);
+    const existing = this.questions.find(same);
+    if (existing) return existing.status === "queued" ? existing : undefined;
+    const q: Question = {
+      id: ++this.qidSeq,
+      replyTo,
+      agent,
+      why,
+      ...(to ? { to } : {}),
+      ...(thread ? { thread } : {}),
+      status: "queued",
+      asked: new Date().toISOString(),
+      ...(direct ? { direct: true } : {}),
+    };
+    this.questions.push(q);
+    this.saveQuestions();
+    return q;
+  }
+
+  /** Questions the room still owes an answer to. */
+  openQuestions(): Question[] {
+    return this.questions.filter((q) => q.status === "queued" || q.status === "running");
+  }
+
+  /** Marks a question answered (by anyone's message), waived (the member had nothing to say), or superseded. */
+  private settleQuestion(qid: number, to: { answered: number } | "waived" | "superseded"): void {
+    const q = this.questions.find((x) => x.id === qid);
+    if (!q || q.status === "answered" || q.status === "waived" || q.status === "superseded") return;
+    q.status = typeof to === "string" ? to : "answered";
+    if (typeof to !== "string") q.answeredBy = to.answered;
+    this.saveQuestions();
+  }
+
+  /** Keeps the open questions and the recent settled ones; the log itself holds the history. */
+  private saveQuestions(): void {
+    const settled = this.questions.filter((q) => q.status !== "queued" && q.status !== "running");
+    const keep = [...this.openQuestions(), ...settled.slice(-40)];
+    this.questions.length = 0;
+    this.questions.push(...keep);
+    this.store.setMeta({ questions: JSON.stringify(this.questions) });
+  }
+
+  /** A turn that ended without settling its question puts it back in the queue. */
+  private requeueQuestion(qid?: number): void {
+    if (!qid) return;
+    const q = this.questions.find((x) => x.id === qid);
+    if (q?.status === "running") {
+      q.status = "queued";
+      this.saveQuestions();
+    }
   }
 
   private saveWants(): void {
@@ -1469,10 +1546,11 @@ export class Room {
     const direct: FloorPick[] = [];
     for (const e of fresh) {
       for (const m of mentioned(e, members)) {
+        const asked = e.from === "human" || e.from === "chair";
         direct.push(
           e.to === m
-            ? { agent: m, replyTo: e.seq, why: `${e.from} wrote to you privately`, to: e.from }
-            : { agent: m, replyTo: e.seq, why: `${e.from} asked you directly`, ...(e.thread ? { thread: e.thread } : {}) },
+            ? { agent: m, replyTo: e.seq, why: `${e.from} wrote to you privately`, to: e.from, ...(asked ? { direct: true } : {}) }
+            : { agent: m, replyTo: e.seq, why: `${e.from} asked you directly`, ...(e.thread ? { thread: e.thread } : {}), ...(asked ? { direct: true } : {}) },
         );
       }
     }
@@ -1481,6 +1559,14 @@ export class Room {
     const groups = new Map<number, MessageEvent[]>();
     for (const e of fresh) if (e.to === "room") groups.set(e.thread ?? 0, [...(groups.get(e.thread ?? 0) ?? []), e]);
     if (!groups.size) return this.kick();
+    // With something new to decide on, a queued question whose member was retargeted (a newer want
+    // replaced its turn) is re-offered in its own words: the question survives until it is answered
+    // or waived. Without new messages it waits, so a failed turn doesn't retry in a loop.
+    for (const q of this.openQuestions()) {
+      const key = turnKey(q.agent, q.thread);
+      if (this.wants.has(key) || this.running.has(key)) continue;
+      this.wants.set(key, { agent: q.agent, why: q.why, replyTo: q.replyTo, ...(q.to ? { to: q.to } : {}), ...(q.thread ? { thread: q.thread } : {}), qid: q.id, ...(q.direct ? { direct: true } : {}) });
+    }
     this.deciding = true;
     this.kick();
     void (async () => {
@@ -1496,6 +1582,7 @@ export class Room {
               members: free.map((id) => ({ id, role: this.personas.get(id)?.role ?? "" })),
               speaking: this.speaking,
               queued: [...new Set([...this.wants.values()].map((w) => w.agent))],
+              owed: this.openQuestions(),
               fresh: pub,
               recent: this.floorRecent(thread, pub[0].seq),
               max: this.store.config().parallel,
@@ -1509,7 +1596,15 @@ export class Room {
         const last = pub.at(-1)!;
         const snapshot = this.store.config().independent ? this.store.lastSeq : undefined;
         const chosen = d.picks
-          .filter((p) => p.agent !== last.from && !direct.some((x) => x.agent === p.agent && (x.thread ?? 0) === thread) && !this.busyFor(p.agent, thread, p.replyTo))
+          .filter(
+            (p) =>
+              p.agent !== last.from &&
+              !direct.some((x) => x.agent === p.agent && (x.thread ?? 0) === thread) &&
+              !this.busyFor(p.agent, thread, p.replyTo) &&
+              // One obligation per member and question, ever: a question already queued, running or
+              // settled for this asking message makes the pick a no-op.
+              !this.questions.some((q) => q.agent === p.agent && q.replyTo === p.replyTo && (q.thread ?? 0) === thread),
+          )
           .map((p) => ({ ...p, ...(thread ? { thread } : {}), ...(snapshot ? { snapshot } : {}) }));
         // The human is never left unanswered: if nobody was picked or summoned, whoever has spoken
         // least recently in this conversation takes it.
@@ -1579,7 +1674,9 @@ export class Room {
     const { parallel, turnCap } = this.store.config();
     const blocked: string[] = [];
     let waiting = false;
-    for (const [key, w] of [...this.wants]) {
+    // Direct questions from the human or the Chair go ahead of the rest of the queue.
+    const queued = [...this.wants].sort(([, a], [, b]) => Number(Boolean(b.direct)) - Number(Boolean(a.direct)));
+    for (const [key, w] of queued) {
       if (this.running.size >= parallel) break;
       if (!this.personas.has(w.agent) || this.leaving.has(w.agent)) {
         this.wants.delete(key);
@@ -1608,6 +1705,13 @@ export class Room {
       this.turnsByCli.set(cli, (this.turnsByCli.get(cli) ?? 0) + 1);
       const pace = this.paceMs(cli);
       if (pace) this.nextTurn.set(cli, Date.now() + pace);
+      if (w.qid) {
+        const q = this.questions.find((x) => x.id === w.qid);
+        if (q && q.status === "queued") {
+          q.status = "running";
+          this.saveQuestions();
+        }
+      }
       const ctrl = new AbortController();
       this.running.set(key, { agent: w.agent, ctrl, why: w });
       void this.turn(w.agent, ctrl, w);
@@ -1731,6 +1835,7 @@ export class Room {
       const owed = !this.leaving.has(agent) && this.personas.has(agent);
       this.log({ type: "turn.aborted", agent, reason: owed ? (this._state === "paused" ? this.pausedFor || "the room paused" : "stopped") : "the member left", ...(why.replyTo ? { replyTo: why.replyTo } : {}), ...(thread ? { thread } : {}) });
       if (owed) this.wants.set(key, { ...why, agent });
+      this.requeueQuestion(why.qid);
       this.saveWants();
       this.settle();
       return;
@@ -1748,13 +1853,21 @@ export class Room {
       sessionId = undefined;
     } else if (why.to && dmTo === why.to) {
       // It answered with the dm tool; what it says after is a note about having done so.
+      if (why.qid) this.settleQuestion(why.qid, { answered: this.store.lastSeq });
     } else if (reply && reply !== PASS) {
       // A DM from a member who has since left goes to the room instead of nowhere.
       const to = why.to && (why.to === "human" || this.personas.has(why.to)) ? why.to : "room";
       this.log({ type: "message", from: agent, to, text: reply, ...(why.replyTo ? { replyTo: why.replyTo } : {}), ...(to === "room" && thread ? { thread } : {}) });
       lastCall?.produced(this.store.lastSeq);
       if (to === "room" && !thread) this.afterMessage();
+      // The message may not name its question (the log hook only matches replyTo), so settle here too.
+      if (why.qid) this.settleQuestion(why.qid, { answered: this.store.lastSeq });
+    } else if (why.qid) {
+      // It had the question and passed: not asked again unless the human asks anew.
+      this.settleQuestion(why.qid, "waived");
     }
+    // A turn refused for a vendor limit, or that failed, leaves its question in the queue.
+    this.requeueQuestion(why.qid);
     const fresh = sessionId !== st.sessionId;
     this.store.saveAgentState(sk, {
       sessionId,

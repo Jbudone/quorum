@@ -137,6 +137,10 @@ export interface FloorReason {
   thread?: number;
   /** With independent takes on: the last event this member may see before it drafts. */
   snapshot?: number;
+  /** The question this turn answers, when the pick named one (see room.ts's queue). */
+  qid?: number;
+  /** The human or the Chair asked directly: the turn goes ahead of the rest of the queue. */
+  direct?: boolean;
 }
 
 /** What a member should read, and what changed since it last did. */
