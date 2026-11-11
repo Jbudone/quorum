@@ -28,6 +28,21 @@ describe("prompt rules", () => {
     expect(fingerprint("card")).toBe(fingerprint("card"));
     expect(fingerprint("card")).not.toBe(fingerprint("highlights"));
   });
+
+  it("flags action lines whose arguments the engine would silently drop", () => {
+    expect(checkReply("assistant.watch", "Fine.\n>> parallel: lots | why")).toEqual([">> parallel needs a number"]);
+    expect(checkReply("assistant.watch", "Fine.\n>> hire: scout | claude | role")).toEqual([">> hire needs: id | cli model | role | persona | why"]);
+    expect(checkReply("assistant.watch", "Fine.\n>> withdraw: abc")).toEqual([">> withdraw needs suggestion numbers"]);
+    expect(checkReply("assistant.watch", "Fine.\n>> swap: sam")).toEqual([">> swap needs: member | cli model | why"]);
+    expect(checkReply("chair", "Agreed.\n>> accept: plan")).toEqual([">> accept needs a doc and version, like '>> accept: plan v2'"]);
+    // The engine's own examples all pass, and a document's body isn't action lines.
+    expect(
+      checkReply(
+        "assistant.watch",
+        "Fine.\n>> parallel: 4 | more voices\n>> hire: lit-scout | claude sonnet | literature scout | reads widely | prior art\n>> export: research-plan | docs/plan.md | the record\n>> write: plan | v1\ninside the document: >> parallel: lots\n>> end",
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("the call log", () => {

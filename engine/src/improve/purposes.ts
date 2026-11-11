@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ASSISTANT_BLOCKS, ASSISTANT_VERBS, CHAIR_VERBS } from "../room/directives.js";
+import { ASSISTANT_BLOCKS, ASSISTANT_VERBS, CHAIR_VERBS, directiveProblem, parseBlocks, parseDirectives } from "../room/directives.js";
 import { CARD_SYSTEM, FLOOR_SYSTEM, floorPrompt, GIST_WORDS, highlightCardPrompt, highlightsPrompt } from "../room/floor.js";
 import { glossaryPrompt } from "../room/glossary.js";
 import {
@@ -93,9 +93,21 @@ function actions(reply: string, verbs: readonly string[]): string[] {
   return [...bad].map((v) => `unknown action ">> ${v}"`);
 }
 
+/** Action lines the engine couldn't act on: unknown verbs, and known ones with misshapen arguments. */
+function shapes(reply: string, verbs: readonly string[], blocks: readonly string[]): string[] {
+  const out = actions(reply, [...verbs, ...blocks]);
+  // Block bodies are part of a document, not action lines, so they're taken out first.
+  const { directives } = parseDirectives(parseBlocks(reply, blocks).rest, verbs);
+  for (const d of directives) {
+    const bad = directiveProblem(d);
+    if (bad && !out.includes(bad)) out.push(bad);
+  }
+  return out;
+}
+
 function chat(reply: string, verbs: readonly string[], blocks: readonly string[], maxWords: number): string[] {
   const p = prose(reply, blocks);
-  const out = actions(reply, [...verbs, ...blocks]);
+  const out = shapes(reply, verbs, blocks);
   if (words(p) > maxWords) out.push(`${words(p)} words of prose, asked for one to three short sentences`);
   if (/^#{1,6}\s/m.test(p)) out.push("used headings");
   const digest = /^\s*DIGEST:\s*(.*)$/m.exec(reply)?.[1];
@@ -206,7 +218,7 @@ export const PURPOSES: Record<Purpose, PurposeDef> = {
     about: "the Chair's check-in on the discussion",
     where: "engine/src/room/prompts.ts chairPrompt / CHAIR_SYSTEM",
     sources: [chairPrompt, CHAIR_SYSTEM],
-    check: (r) => actions(r, CHAIR_VERBS),
+    check: (r) => shapes(r, CHAIR_VERBS, []),
   },
   scribe: {
     about: "the scribe updating the channel's notes",
