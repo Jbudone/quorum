@@ -683,6 +683,7 @@ ctrl+w delete word, alt+b/f by word, alt+enter new line.
                     (any mode: drag sideways across the header bar; on a PC, shift+scroll too;
                     /inputlog records what your terminal sends)
   /parallel N       most members talking at once      /turns N   turn cap per CLI
+  /dominance N      messages in the recent window above which the floor stops offering a member
   /independent on|off   members picked together draft without seeing each other, then revise
   /export <issue>   file an issue document with gh
   /new              set up a new channel`
@@ -752,6 +753,8 @@ func (r *roomModel) parseRoomInput(in string) roomCommand {
 		return roomCommand{method: "room.pause", params: p}
 	case strings.HasPrefix(in, "/parallel"):
 		return num("/parallel", "parallel")
+	case strings.HasPrefix(in, "/dominance"):
+		return num("/dominance", "dominance")
 	case strings.HasPrefix(in, "/independent"):
 		switch word("/independent") {
 		case "on":

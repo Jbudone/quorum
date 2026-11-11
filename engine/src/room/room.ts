@@ -138,6 +138,8 @@ export interface NewRoom extends RoomOptions, Partial<RoomTuning> {
 
 /** How many recent events a member without a live vendor session is shown. */
 const RECENT = 40;
+/** The window the floor's dominance limit counts a member's messages in. */
+const FLOOR_WINDOW = 20;
 /** A reply that is exactly this means "nothing new to add"; nobody sees it. */
 const PASS = "PASS";
 /** Turns on one vendor session before it is dropped and the member's context rebuilt from files. */
@@ -337,6 +339,7 @@ export class Room {
       turnCap: o.turnCap ?? 40,
       quotaWarn: o.quotaWarn ?? 0.75,
       quotaStop: o.quotaStop ?? 0.9,
+      ...(o.dominance !== undefined ? { dominance: o.dominance } : {}),
     });
     if (topic) {
       openingTopic(store, topic);
@@ -970,7 +973,7 @@ export class Room {
 
   /** Retunes pacing and budgets; a higher parallel cap takes effect at once. */
   configure(patch: Partial<RoomTuning>): RoomTuning {
-    for (const k of ["parallel", "turnCap"] as const) {
+    for (const k of ["parallel", "turnCap", "dominance"] as const) {
       const v = patch[k];
       if (v !== undefined && !(Number.isInteger(v) && v >= 1)) throw new Error(`${k} must be a whole number of at least 1`);
     }
@@ -978,9 +981,9 @@ export class Room {
       const v = patch[k];
       if (v !== undefined && !(v > 0 && v <= 1)) throw new Error(`${k} must be a fraction between 0 and 1`);
     }
-    const { parallel, turnCap, quotaWarn, quotaStop, independent } = this.store.updateConfig(patch);
+    const { parallel, turnCap, quotaWarn, quotaStop, independent, dominance } = this.store.updateConfig(patch);
     this.kick();
-    return { parallel, turnCap, quotaWarn, quotaStop, independent: Boolean(independent) };
+    return { parallel, turnCap, quotaWarn, quotaStop, independent: Boolean(independent), ...(dominance !== undefined ? { dominance } : {}) };
   }
 
   /** Sets the channel's reading list; members are told about entries they haven't read on their next turn. */
@@ -1568,6 +1571,15 @@ export class Room {
     const members = this.members().filter((m) => !this.leaving.has(m));
     // Members held by a vendor limit aren't offered to the floor; a direct question still queues for them.
     const free = members.filter((m) => !this.holdOf(m));
+    // Nor is a member who has written most of the recent window (one voice shouldn't own the room;
+    // the postmortem's skeptic wrote 45% of the member messages). A direct question still reaches
+    // them, and the human always gets an answer.
+    const spoken = new Map<string, number>();
+    for (const e of this.store.events().filter((e): e is MessageEvent => e.type === "message" && e.to === "room" && inMain(e)).slice(-FLOOR_WINDOW)) {
+      if (this.personas.has(e.from)) spoken.set(e.from, (spoken.get(e.from) ?? 0) + 1);
+    }
+    const dominance = this.store.config().dominance ?? 8;
+    const offered = free.filter((m) => (spoken.get(m) ?? 0) < dominance);
     const direct: FloorPick[] = [];
     for (const e of fresh) {
       for (const m of mentioned(e, members)) {
@@ -1604,7 +1616,7 @@ export class Room {
           .decide(
             {
               view: this.view(),
-              members: free.map((id) => ({ id, role: this.personas.get(id)?.role ?? "" })),
+              members: offered.map((id) => ({ id, role: this.personas.get(id)?.role ?? "" })),
               speaking: this.speaking,
               queued: [...new Set([...this.wants.values()].map((w) => w.agent))],
               owed: this.openQuestions(),
@@ -1623,6 +1635,7 @@ export class Room {
         const chosen = d.picks
           .filter(
             (p) =>
+              offered.includes(p.agent) &&
               p.agent !== last.from &&
               !direct.some((x) => x.agent === p.agent && (x.thread ?? 0) === thread) &&
               !this.busyFor(p.agent, thread, p.replyTo) &&

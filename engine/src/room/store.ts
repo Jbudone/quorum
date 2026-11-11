@@ -134,9 +134,11 @@ export interface RoomConfig {
   /** Quota fraction at which the room warns, and at which it pauses. */
   quotaWarn: number;
   quotaStop: number;
+  /** Most of the recent messages one member may have written before the floor stops offering them a turn. */
+  dominance?: number;
 }
 
-export type RoomTuning = Pick<RoomConfig, "parallel" | "turnCap" | "quotaWarn" | "quotaStop"> & Pick<RoomConfig, "independent">;
+export type RoomTuning = Pick<RoomConfig, "parallel" | "turnCap" | "quotaWarn" | "quotaStop"> & Pick<RoomConfig, "independent" | "dominance">;
 
 /** Per-agent state that must survive a restart. */
 /** Tokens a member used in a channel, and their cost in USD when its model is paid per token. */

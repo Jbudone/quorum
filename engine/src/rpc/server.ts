@@ -500,7 +500,7 @@ export function serve(input: Readable, output: Writable, opts: RpcOptions = {}):
         needRoom().swapModel(String(p.id ?? ""), String(p.cli ?? "") as CliName, p.model ? String(p.model) : undefined);
         return {};
       case "room.configure":
-        return needRoom().configure({ parallel: p.parallel, turnCap: p.turnCap, quotaWarn: p.quotaWarn, quotaStop: p.quotaStop, independent: p.independent });
+        return needRoom().configure({ parallel: p.parallel, turnCap: p.turnCap, quotaWarn: p.quotaWarn, quotaStop: p.quotaStop, independent: p.independent, dominance: p.dominance });
       case "room.focus":
         needRoom().setFocus(String(p.slug));
         return {};

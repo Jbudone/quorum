@@ -91,6 +91,31 @@ describe("Room floor", () => {
     expect(types(room)).not.toContain("pass");
   });
 
+  it("stops offering a member who has dominated the recent window, and the limit is configurable", async () => {
+    // The floor picks arch whenever it is offered them; the human keeps the room going.
+    const r = setup({
+      floor: (c) => (c.members.some((m) => m.id === "arch") ? [{ agent: "arch", why: "again" }] : []),
+      member: (a) => (a === "arch" ? "arch talks" : "PASS"),
+    });
+    const room = r.create({ agents: AGENTS.slice(0, 2), dominance: 2, parallel: 1 });
+    room.resume();
+    await room.settled();
+    expect(messages(room).filter((e) => e.type === "message" && e.from === "arch")).toHaveLength(1);
+    room.post("nudge");
+    await room.settled();
+    expect(messages(room).filter((e) => e.type === "message" && e.from === "arch")).toHaveLength(2);
+    // At the limit the floor is no longer offered arch, so nobody else speaks.
+    room.post("nudge 2");
+    await room.settled();
+    expect(messages(room).filter((e) => e.type === "message" && e.from === "arch")).toHaveLength(2);
+    expect(r.decisions.at(-1)!.members.map((m) => m.id)).not.toContain("arch");
+    // Raising the limit brings them back.
+    room.configure({ dominance: 10 });
+    room.post("nudge 3");
+    await room.settled();
+    expect(messages(room).filter((e) => e.type === "message" && e.from === "arch")).toHaveLength(3);
+  });
+
   it("never runs more members at once than the parallel cap", async () => {
     let now = 0;
     let peak = 0;
