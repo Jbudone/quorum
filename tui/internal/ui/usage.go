@@ -269,7 +269,14 @@ func (a *App) usageView() string {
 	default:
 		switch u.tab {
 		case scopeSitting:
-			body = append(body, fg(th.Muted).Render(fmt.Sprintf("Sitting %d, since %s.", r.usage.Sitting.N, sinceLabel(r.usage.Sitting.Start, now))))
+			share := "Sitting %d, since %s."
+			args := []any{r.usage.Sitting.N, sinceLabel(r.usage.Sitting.Start, now)}
+			if r.usage.Sitting.SupportShare != nil {
+				share += " Support roles: %d%% of cost%s."
+				pct := int(*r.usage.Sitting.SupportShare*100 + 0.5)
+				args = append(args, pct, map[bool]string{true: " (past the 25% diagnostic)", false: ""}[pct >= 25])
+			}
+			body = append(body, fg(th.Muted).Render(fmt.Sprintf(share, args...)))
 		case scopeChannel:
 			body = append(body, fg(th.Muted).Render(fmt.Sprintf("%s, over %d %s.", r.channelLabel(), len(r.usage.Sittings), map[bool]string{true: "sitting", false: "sittings"}[len(r.usage.Sittings) == 1])))
 		case scopeProject:

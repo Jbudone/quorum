@@ -64,8 +64,23 @@ export interface UsageScope {
   legacy?: Tally;
 }
 
+/**
+ * Support roles' share of a scope's cost (0–1), at list prices so subscription harnesses count on
+ * the same scale. A diagnostic, not a cutoff: the playbook warns when support passes a quarter.
+ */
+export function supportShare(rows: UsageRow[]): number | undefined {
+  let total = 0;
+  let support = 0;
+  for (const r of rows) {
+    const usd = r.listUsd ?? r.usd ?? 0;
+    total += usd;
+    if (r.role === "support") support += usd;
+  }
+  return total > 0 ? support / total : undefined;
+}
+
 export interface UsageReport {
-  sitting: UsageScope & Sitting & { n: number };
+  sitting: UsageScope & Sitting & { n: number; supportShare?: number };
   channel: UsageScope;
   sittings: { n: number; start: string; usd: number; listUsd: number }[];
   project?: UsageScope;
@@ -142,8 +157,10 @@ export const appendJsonl = (path: string, v: unknown) => appendFileSync(path, `$
 export function report(rows: UsageRow[], sittings: Sitting[], legacy?: Tally): UsageReport {
   const cur = sittings.at(-1) ?? { start: rows[0]?.ts ?? new Date().toISOString() };
   const starts = sittings.map((s) => s.start);
+  const now = rows.filter((r) => r.ts >= cur.start);
+  const share = supportShare(now);
   return {
-    sitting: { ...scope(rows.filter((r) => r.ts >= cur.start)), ...cur, n: Math.max(sittings.length, 1) },
+    sitting: { ...scope(now), ...cur, n: Math.max(sittings.length, 1), ...(share !== undefined ? { supportShare: share } : {}) },
     channel: scope(rows, legacy),
     sittings: sittings.map((s, i) => {
       const t = zero();

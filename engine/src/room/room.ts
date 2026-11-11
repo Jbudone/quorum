@@ -2430,7 +2430,18 @@ export class Room {
     const pending = this.pending()
       .map((p) => `${p.id}. ${p.action} ${p.args.join(" ")} (from ${p.from}${p.why ? `: ${p.why}` : ""})`)
       .join("\n");
-    const budget = [...this.quota].map(([cli, q]) => `${cli} at ${Math.round(q * 100)}% of its quota window`).join("; ");
+    const budget = [
+      ...[...this.quota].map(([cli, q]) => `${cli} at ${Math.round(q * 100)}% of its quota window`),
+      // A diagnostic, not a cutoff: when support costs more than a quarter of the sitting, say so.
+      (() => {
+        const share = this.usageReport().sitting.supportShare;
+        return share !== undefined && share >= 0.25
+          ? `support roles (you, floor, scribe, chair) have cost ${Math.round(share * 100)}% of this sitting, past the 25% diagnostic — consider cheaper support models or fewer check-ins, and say so if the human asks where money went`
+          : "";
+      })(),
+    ]
+      .filter(Boolean)
+      .join("; ");
     const notes = (["decisions.md", "open-questions.md"] as const).flatMap((p): [string, string][] => (this.store.readDoc(p).trim() ? [[p, this.store.readDoc(p)]] : []));
     const recent = renderEvents(
       this.store.events().filter((e) => e.type !== "docs.updated" && !(e.type === "aside" && e.kind === "digest")).slice(-60),

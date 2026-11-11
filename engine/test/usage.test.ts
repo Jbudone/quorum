@@ -112,4 +112,23 @@ describe("What a channel uses", () => {
     const row = room.store.usageRows().find((x) => x.role === "member")!;
     expect(row).toMatchObject({ usd: 0.25, listUsd: 0.25 });
   });
+
+  it("shows and warns support roles' share of the sitting once it passes a quarter", async () => {
+    const r = rig({ member: () => "a reply", extra: () => [{ type: "usage", inputTokens: 1000, outputTokens: 100 }] });
+    cleanup.push(r.closeAll);
+    const room = r.create({ price: () => ({ input: 1, output: 2, billed: false }) });
+    room.startSitting();
+    room.post("go");
+    room.resume();
+    await room.settled();
+    // The members spent a little; the assistant's own turns cost three times that.
+    const members = room.store.usageRows().reduce((n, x) => n + (x.listUsd ?? 0), 0);
+    expect(members).toBeGreaterThan(0);
+    room.store.addUsage({ ts: new Date().toISOString(), agent: "assistant", role: "support", cli: "claude", model: "sonnet", input: 1, output: 1, listUsd: members * 3 });
+    expect(room.usageReport().sitting.supportShare).toBeCloseTo(0.75, 6);
+    // The assistant is told in its budget line, as a diagnostic rather than a cutoff.
+    await room.ask("where is the money going?");
+    const ask = r.calls.find((c) => c.agent === "assistant" && c.prompt.includes("where is the money going?"))!;
+    expect(ask.prompt).toContain("support roles (you, floor, scribe, chair) have cost 75% of this sitting, past the 25% diagnostic");
+  });
 });
