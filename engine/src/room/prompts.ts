@@ -85,7 +85,7 @@ export function renderEvent(e: RoomEvent, focus?: string): string {
     case "turn.failed":
       return `[#${e.seq}] — ${e.agent}'s turn failed: ${e.message}`;
     case "turn.aborted":
-      return `[#${e.seq}] — ${e.agent}'s turn${e.replyTo ? ` answering #${e.replyTo}` : ""} was cut off (${e.reason}); it's owed again on resume`;
+      return `[#${e.seq}] — ${e.agent}'s turn${e.replyTo ? ` answering #${e.replyTo}` : ""}${e.invocation ? ` (invocation ${e.invocation}${e.qid ? `, question ${e.qid}` : ""})` : ""} was cut off: ${e.reason}${e.pausedSeq ? ` (the pause at #${e.pausedSeq})` : ""}; it's owed again on resume`;
     case "docs.updated":
       return "";
   }

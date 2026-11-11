@@ -252,6 +252,8 @@ export class Room {
    */
   private readonly questions: Question[] = [];
   private qidSeq = 0;
+  /** Counts member invocations (one per run of a turn), saved so IDs stay unique across restarts. */
+  private invSeq = 0;
   private deciding = false;
   private floorDirty = false;
   private readonly floorPolicy: FloorPolicy;
@@ -311,6 +313,7 @@ export class Room {
         this.qidSeq = Math.max(this.qidSeq, q.id);
       }
     } catch {}
+    this.invSeq = Number(store.meta().invocations ?? 0);
     this.floorPolicy = o.floor ?? new BidFloor((prompt, system, signal) => this.oneShot("floor", "floor", prompt, system, { signal }));
   }
 
@@ -1750,6 +1753,10 @@ export class Room {
     const thread = why.thread;
     const key = turnKey(agent, thread);
     const sk = stateKey(agent, thread);
+    // One invocation per run: usage rows carry it, and an aborted run's event names it. A resume
+    // (the owed turn running again) is a new invocation of the same question.
+    const invocation = ++this.invSeq;
+    this.store.setMeta({ invocations: this.invSeq });
     let st = this.store.agentState(sk);
     // With independent takes, a member drafts from what was there when the floor picked it.
     const upTo = why.snapshot ?? this.store.lastSeq;
@@ -1802,7 +1809,7 @@ export class Room {
             this.emit({ event: "room.turn.tool", data: { agent, name: e.name, ...tag } });
           } else if (e.type === "usage") {
             this.usage(agent, spec, e);
-            this.spent(agent, spec, e);
+            this.spent(agent, spec, e, invocation);
             traced.usage(e);
           } else if (e.type === "done" && e.sessionId) {
             sessionId = e.sessionId;
@@ -1833,7 +1840,21 @@ export class Room {
     // An aborted turn is owed: the member gets the floor back on resume.
     if (ctrl.signal.aborted) {
       const owed = !this.leaving.has(agent) && this.personas.has(agent);
-      this.log({ type: "turn.aborted", agent, reason: owed ? (this._state === "paused" ? this.pausedFor || "the room paused" : "stopped") : "the member left", ...(why.replyTo ? { replyTo: why.replyTo } : {}), ...(thread ? { thread } : {}) });
+      // A pause that cut the turn off is named by its event, with its exact reason; other causes
+      // (the app stopping, the member leaving) keep their own reason text.
+      const pausedSeq = this._state === "paused"
+        ? [...this.store.events()].reverse().find((e) => e.type === "paused")?.seq
+        : undefined;
+      this.log({
+        type: "turn.aborted",
+        agent,
+        reason: owed ? (this._state === "paused" ? this.pausedFor || "the room paused" : "stopped") : "the member left",
+        ...(why.replyTo ? { replyTo: why.replyTo } : {}),
+        ...(thread ? { thread } : {}),
+        invocation,
+        ...(why.qid ? { qid: why.qid } : {}),
+        ...(pausedSeq ? { pausedSeq } : {}),
+      });
       if (owed) this.wants.set(key, { ...why, agent });
       this.requeueQuestion(why.qid);
       this.saveWants();
@@ -1897,7 +1918,7 @@ export class Room {
   }
 
   /** Records a turn's usage: billed when its harness charges per token, and at list price either way. */
-  private spent(agent: string, spec: { cli: CliName; model?: string }, e: Extract<AgentEvent, { type: "usage" }>): void {
+  private spent(agent: string, spec: { cli: CliName; model?: string }, e: Extract<AgentEvent, { type: "usage" }>, invocation?: number): void {
     // Transports report fresh input separately from both cache directions; the ledger's `input` is
     // the whole prompt's size (fresh + cache), or a cached Claude turn would look like 2 tokens.
     const fresh = e.inputTokens ?? 0;
@@ -1920,6 +1941,7 @@ export class Room {
       role: this.personas.has(id) ? "member" : "support",
       cli: spec.cli,
       ...(model ? { model } : {}),
+      ...(invocation !== undefined ? { invocation } : {}),
       input,
       output,
       ...(cacheRead ? { cacheRead } : {}),

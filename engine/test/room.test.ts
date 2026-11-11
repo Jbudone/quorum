@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RoomEmit } from "../src/room/room.js";
 import { floorPrompt, type FloorContext } from "../src/room/floor.js";
+import { renderEvent } from "../src/room/prompts.js";
 import { RoomStore, type RoomEvent } from "../src/room/store.js";
-import type { AgentEvent, AgentTransport } from "../src/transports/index.js";
+import type { AgentEvent, AgentTransport, SendOptions } from "../src/transports/index.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MOCK_SUPPORT } from "../src/room/setup.js";
@@ -149,6 +150,43 @@ describe("Room floor", () => {
     await again.settled();
     expect(r.memberCalls()).toHaveLength(2);
     expect(messages(again).at(-1)).toMatchObject({ from: "arch", text: "a long considered reply" });
+  });
+
+  it("marks a cut-off turn with its invocation, question, partial usage and the pause that caused it", async () => {
+    // A slow transport that reports usage mid-turn, so the pause lands after partial usage.
+    const r = setup({ floor: () => [{ agent: "arch", replyTo: 3, why: "the opening" }] });
+    const slow = (spec: { id: string }): AgentTransport => ({
+      id: spec.id,
+      async *send(_prompt: string, opts?: SendOptions): AsyncIterable<AgentEvent> {
+        yield { type: "text", delta: "half" };
+        yield { type: "usage", inputTokens: 10, outputTokens: 5 };
+        await new Promise((res) => setTimeout(res, 30));
+        if (opts?.signal?.aborted) yield { type: "error", message: "aborted" };
+        else yield { type: "text", delta: " an answer" };
+      },
+    });
+    const room = r.create({ transports: slow, agents: AGENTS.slice(0, 1) });
+    room.resume();
+    await new Promise((res) => setTimeout(res, 10));
+    room.pause("the human stopped for lunch");
+    await room.settled();
+    const aborted = room.store.events().find((e) => e.type === "turn.aborted") as Extract<RoomEvent, { type: "turn.aborted" }>;
+    const pausedSeq = room.store.events().find((e) => e.type === "paused")!.seq;
+    expect(aborted).toMatchObject({ agent: "arch", replyTo: 3, reason: "the human stopped for lunch", pausedSeq, invocation: 1, qid: 1 });
+    // The partial usage of the cut-off run is linked to its invocation.
+    expect(room.store.usageRows().at(-1)).toMatchObject({ agent: "arch", invocation: 1 });
+    // Rendered transcripts keep the reason whole and name the causing pause.
+    const line = renderEvent(aborted);
+    expect(line).toContain("was cut off: the human stopped for lunch (the pause at #" + pausedSeq + ")");
+    expect(line).toContain("invocation 1, question 1");
+
+    // Resuming is a new invocation of the same question, counted once.
+    room.resume();
+    await room.settled();
+    expect(room.store.events().filter((e) => e.type === "turn.aborted")).toHaveLength(1);
+    expect(room.store.usageRows().filter((x) => x.invocation === 2)).toHaveLength(1);
+    expect(room.openQuestions()).toEqual([]);
+    expect(messages(room).some((e) => e.type === "message" && e.from === "arch")).toBe(true);
   });
 
   it("delivers a DM only to its recipient, without asking the floor", async () => {

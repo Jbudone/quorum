@@ -16,6 +16,8 @@ export interface UsageRow {
   role: "member" | "support";
   cli: string;
   model?: string;
+  /** The member invocation this turn belongs to, so a cut-off run's partial usage can be linked. */
+  invocation?: number;
   /** Total input tokens (fresh + cache read + cache write); the cache parts are separate fields. */
   input: number;
   output: number;

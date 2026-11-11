@@ -329,6 +329,15 @@ function renderRoom(eventsFile: string): Rendered {
         case "thread.summary":
           body.push(`## thread #${e.thread} outcome · ${at}`, "", e.text, "");
           break;
+        case "paused":
+          body.push(`> room paused: ${e.reason} (${at})`, "");
+          break;
+        case "turn.aborted":
+          body.push(
+            `> ${e.agent}'s turn${e.replyTo ? ` answering #${e.replyTo}` : ""}${e.invocation ? ` (invocation ${e.invocation}${e.qid ? `, question ${e.qid}` : ""})` : ""} was cut off: ${e.reason}${e.pausedSeq ? ` (the pause at #${e.pausedSeq})` : ""}; owed again on resume (${at})`,
+            "",
+          );
+          break;
         default: {
           const { seq, ts, type, ...rest } = e;
           body.push(`> ${type}: ${oneLine(JSON.stringify(rest), 240)} (${at})`, "");

@@ -17,8 +17,13 @@ export type RoomEventBody =
   | { type: "message"; from: string; to: Recipient; text: string; replyTo?: number; topic?: string; thread?: number }
   | { type: "pass"; from: string }
   | { type: "turn.failed"; agent: string; message: string }
-  /** A turn cut off before it finished (the room paused, or the member left); it's owed again on resume. */
-  | { type: "turn.aborted"; agent: string; reason: string; replyTo?: number; thread?: number }
+  /**
+   * A turn cut off before it finished (the room paused, or the member left); it's owed again on
+   * resume, as a new invocation of the same question (`qid`). `invocation` links it to the usage
+   * rows the cut-off run already wrote; `pausedSeq` names the pause event that caused it, when one
+   * did, and `reason` is that pause's exact text.
+   */
+  | { type: "turn.aborted"; agent: string; reason: string; replyTo?: number; thread?: number; invocation?: number; qid?: number; pausedSeq?: number }
   | { type: "paused"; reason: string }
   | { type: "resumed" }
   /** The human's private conversation with the assistant, and the assistant's own notes. Members never see these. */
