@@ -62,6 +62,11 @@ type (
 		// budget hold: when the held members are back (none: when their model is switched).
 		Until string `json:"until"`
 
+		// turn.aborted: the run that was cut off, the question it was answering, and the pause that caused it.
+		Invocation int `json:"invocation"`
+		QID        int `json:"qid"`
+		PausedSeq  int `json:"pausedSeq"`
+
 		// Floor decisions: who was given the next turn, and why.
 		Picks []RoomPick `json:"picks"`
 		// Floor tags: what each message did to the discussion.
@@ -216,6 +221,8 @@ type (
 		N     int                      `json:"n"`
 		Start string                   `json:"start"`
 		Quota map[string][]QuotaWindow `json:"quota"`
+		// SupportShare is support roles' share of the sitting's cost, when anything was spent.
+		SupportShare *float64 `json:"supportShare"`
 		// Engine is the engine build that ran this sitting.
 		Engine string `json:"engine"`
 	}
