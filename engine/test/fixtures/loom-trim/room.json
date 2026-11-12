@@ -1,0 +1,58 @@
+{
+ "id": "loom-trim",
+ "name": "loom-trim",
+ "topic": "a recorded trial, trimmed into a replay fixture",
+ "agents": [
+  {
+   "id": "pm-lead",
+   "persona": "pm-lead",
+   "cli": "claude",
+   "model": "claude-opus-5-5"
+  },
+  {
+   "id": "process-skeptic",
+   "persona": "process-skeptic",
+   "cli": "codex",
+   "model": "gpt-6.1-sol"
+  },
+  {
+   "id": "engine-architect",
+   "persona": "engine-architect",
+   "cli": "opencode",
+   "model": "deepseek/deepseek-v4-pro"
+  },
+  {
+   "id": "prompt-ux",
+   "persona": "prompt-ux",
+   "cli": "agy",
+   "model": "gemini-4-argon-medium"
+  },
+  {
+   "id": "loom-reviewer",
+   "persona": "loom-reviewer",
+   "cli": "kimi",
+   "model": "openrouter/moonshotai/kimi-k3.1-pro"
+  }
+ ],
+ "left": [],
+ "support": {
+  "assistant": {
+   "cli": "claude",
+   "model": "sonnet"
+  },
+  "chair": {
+   "cli": "claude",
+   "model": "sonnet"
+  },
+  "scribe": {
+   "cli": "opencode"
+  },
+  "floor": {
+   "cli": "opencode"
+  }
+ },
+ "parallel": 2,
+ "turnCap": 40,
+ "quotaWarn": 0.75,
+ "quotaStop": 0.9
+}

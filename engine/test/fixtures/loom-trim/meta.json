@@ -1,0 +1,14 @@
+{
+ "floorSeq": 90,
+ "wants": "[]",
+ "questions": "[{\"id\": 1, \"replyTo\": 16, \"agent\": \"pm-lead\", \"why\": \"recorded pick\", \"to\": \"human\", \"status\": \"queued\", \"asked\": \"2026-10-31T17:32:45.536Z\", \"direct\": true}, {\"id\": 2, \"replyTo\": 37, \"agent\": \"loom-reviewer\", \"why\": \"Address the two open questions\", \"status\": \"queued\", \"asked\": \"2026-10-31T17:35:15.254Z\"}, {\"id\": 3, \"replyTo\": 52, \"agent\": \"prompt-ux\", \"why\": \"Answer the P6 question\", \"status\": \"answered\", \"asked\": \"2026-10-31T17:40:32.072Z\", \"answeredBy\": 85}, {\"id\": 4, \"replyTo\": 59, \"agent\": \"prompt-ux\", \"why\": \"Answer the open question about the floor prompt\", \"thread\": 13, \"status\": \"answered\", \"asked\": \"2026-10-31T17:40:32.072Z\", \"answeredBy\": 88}, {\"id\": 5, \"replyTo\": 72, \"agent\": \"pm-lead\", \"why\": \"recorded pick\", \"status\": \"queued\", \"asked\": \"2026-10-31T17:46:46.050Z\"}, {\"id\": 6, \"replyTo\": 72, \"agent\": \"process-skeptic\", \"why\": \"recorded pick\", \"status\": \"queued\", \"asked\": \"2026-10-31T17:46:46.050Z\"}, {\"id\": 7, \"replyTo\": 85, \"agent\": \"engine-architect\", \"why\": \"recorded pick\", \"status\": \"queued\", \"asked\": \"2026-10-31T17:49:40.577Z\"}]",
+ "chairSeq": 90,
+ "scribeSeq": 90,
+ "watchSeq": 90,
+ "gistSeq": 90,
+ "thread5": 90,
+ "thread7": 90,
+ "thread9": 90,
+ "thread11": 90,
+ "invocations": 40
+}

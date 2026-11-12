@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { cpSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { RoomEmit } from "../src/room/room.js";
 import { floorPrompt, type FloorContext } from "../src/room/floor.js";
 import { renderEvent } from "../src/room/prompts.js";
@@ -312,6 +315,42 @@ describe("Room floor", () => {
     expect(r.memberCalls()[0].opts?.sessionId).toBeUndefined();
     expect(r.memberCalls()[0].prompt).toContain("You are arch, a member of a Quorum room");
     expect(room.store.agentState("arch")).toMatchObject({ sessionId: "arch-session", sessionTurns: 1 });
+  });
+});
+
+describe("Replaying a recorded room", () => {
+  it("answers an open blocker older than the floor's window, and recorded repeat-picks are no-ops", async () => {
+    // The fixture is the loom-postmortem channel, trimmed at event 90 and redacted (its README
+    // tells the story): #37 was picked at floor #39 and never answered — 53 events back, far
+    // outside the floor's window — and the recorded floor re-picked #52 after #85 had answered it.
+    const r = setup({
+      floor: (c) => [
+        { agent: "prompt-ux", replyTo: 52, why: "the recorded re-pick" },
+        ...(c.fresh.some((e) => e.seq === 93) ? [{ agent: "prompt-ux", replyTo: 93, why: "the new message" }] : []),
+      ],
+      member: (a, _n, prompt) => (/to answer #37/.test(prompt) ? "Both open questions: one settled by evidence, one needs a probe." : "PASS"),
+    });
+    const fixture = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "loom-trim");
+    cpSync(join(fixture, "personas"), join(r.repo, ".quorum", "personas"), { recursive: true });
+    cpSync(fixture, join(r.repo, ".quorum", "rooms", "loom-trim"), { recursive: true });
+    const room = r.open("loom-trim");
+    expect(room.openQuestions().some((q) => q.replyTo === 37 && q.agent === "loom-reviewer" && q.status === "queued")).toBe(true);
+    room.resume();
+    await room.settled();
+    room.post("picking this back up");
+    await room.settled();
+    // The floor deciding never saw the blocker — too old for its window — but was told it was owed.
+    const decision = r.decisions[0]!;
+    expect(decision.fresh.some((e) => e.seq === 93)).toBe(true);
+    expect(decision.recent.some((e) => e.seq === 37)).toBe(false);
+    expect((decision.owed ?? []).some((q) => q.replyTo === 37 && q.agent === "loom-reviewer")).toBe(true);
+    // The queue re-offered it anyway, and loom-reviewer answered.
+    expect(messages(room).find((e) => e.type === "message" && e.replyTo === 37)).toMatchObject({ from: "loom-reviewer" });
+    // The repeat pick for the long-answered #52 produced no obligation; prompt-ux only took the
+    // new message's turn (which it passed on).
+    expect(r.memberCalls().some((c) => c.agent === "prompt-ux" && c.prompt.includes("to answer #52"))).toBe(false);
+    expect(r.memberCalls().some((c) => c.agent === "prompt-ux" && c.prompt.includes("to answer #"))).toBe(true);
+    expect(room.openQuestions()).toEqual([]);
   });
 });
 
