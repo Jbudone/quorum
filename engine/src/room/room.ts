@@ -1608,7 +1608,9 @@ export class Room {
     this.kick();
     void (async () => {
       this.emit({ event: "room.support", data: { role: "floor", busy: true } });
-      const picked: FloorPick[] = [...direct];
+      // The logged floor event keeps its documented shape: `direct` is the engine's own queue
+      // metadata, not part of the record.
+      const picked: FloorPick[] = [...direct.map(({ direct: _direct, ...p }) => p)];
       const tags: MessageTag[] = [];
       for (const [thread, pub] of groups) {
         if (this.state === "paused") break;
@@ -1919,8 +1921,11 @@ export class Room {
       // The message may not name its question (the log hook only matches replyTo), so settle here too.
       if (why.qid) this.settleQuestion(why.qid, { answered: this.store.lastSeq });
     } else if (why.qid) {
-      // It had the question and passed: not asked again unless the human asks anew.
+      // It had the question and passed: not asked again unless the human asks anew. When the human
+      // or the Chair asked directly, the assistant hears that it went unanswered.
+      const q = this.questions.find((x) => x.id === why.qid);
       this.settleQuestion(why.qid, "waived");
+      if (q?.direct && this._state !== "paused") void this.watch(`${agent} passed on a question that was asked of it directly`);
     }
     // A turn refused for a vendor limit, or that failed, leaves its question in the queue.
     this.requeueQuestion(why.qid);

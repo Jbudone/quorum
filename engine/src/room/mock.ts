@@ -73,6 +73,7 @@ const SETUP = [
 class Cast {
   readonly used = new Map<string, number>();
   watches = 0;
+  hires = 0;
   setups = 0;
   answers = 0;
   scribes = 0;
@@ -175,9 +176,13 @@ class ScriptedRoomMock implements AgentTransport {
     }
     const digest = `DIGEST:\nAgreed on an in-process LRU; bulk-import staleness still open.${plan ? ` Plan v${plan}.` : ""}`;
     const n = c.watches++;
-    if (n === 0) return `${digest}\nNOTE: They converged on the LRU fast; nothing needs you yet.`;
-    if (n === 1)
+    // The hire proposal belongs to the story beat, not the watch count: once a side thread has
+    // settled and nobody covers tenant isolation, propose the hunter (once).
+    if (c.hires === 0 && /side thread #\d+ settled/.test(prompt)) {
+      c.hires++;
       return `${digest}\nNOTE: Nobody is looking at tenant isolation in the cache keys.\n>> hire: edge-case-hunter | mock | edge-case hunter | Brings realistic use cases and the edge cases that break designs: multi-tenant data, imports, retries. | nobody covers tenant isolation`;
+    }
+    if (n === 0) return `${digest}\nNOTE: They converged on the LRU fast; nothing needs you yet.`;
     return digest;
   }
 
