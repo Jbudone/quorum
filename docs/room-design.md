@@ -125,8 +125,9 @@ Each step ends with something runnable, mostly against the mock transport.
 ## Open for implementation
 
 - The floor sees recent public messages only, so an objection older than its window can be dropped silently
-  (a live room found this one itself). Candidates: give the floor `decisions.md` behind a flag, log empty
-  floor decisions, and a replay test with an old open blocker.
+  (a live room found this one itself). Partly addressed: owed questions are now tracked past the window
+  (see the question queue and the replay test on the loom-trim fixture). Still open: give the floor
+  `decisions.md` behind a flag, and log empty floor decisions.
 - Thresholds for the hybrid context switch and the staleness metric; tune on real runs.
 - Gemini and agy have no per-run way to add an MCP server, so they speak but can't take side actions. Revisit if either gains a flag.
 
