@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { floorPrompt } from "../src/room/floor.js";
 import { parseSetup, SETUP_SYSTEM } from "../src/room/prompts.js";
+import { CHAIR_SYSTEM, chairPrompt, memberRules, personaDraftPrompt, setupPrompt, scribePrompt } from "../src/room/prompts.js";
 import { changedSections, lineDiff, sections, sectionText, unifiedDiff } from "../src/room/review.js";
 import { ENGINE_BUILD } from "../src/room/room.js";
 import { messages, rig } from "./roomRig.js";
@@ -106,7 +107,67 @@ describe("document review", () => {
   });
 });
 
+describe("Chair accept and nudges", () => {
+  /** arch drafts plan v1 and answers the Chair's private nudge; skeptic passes. */
+  const nudged = (agent: string, n: number, prompt: string) => {
+    if (agent !== "arch") return "PASS";
+    if (n === 1) return { tools: [["doc_draft", { name: "plan", kind: "plan", text: V1 }]] as [string, Record<string, unknown>][], say: "Drafted plan v1." };
+    if (prompt.includes("wrote to you privately")) return "p99 reads are 2 s, so the 30 s TTL bounds staleness.";
+    return "PASS";
+  };
+
+  it("an accept in a reply that also nudges puts the version up without pausing the room on its own check", async () => {
+    const r = setup({ member: nudged, chair: ["Agreed.\n>> accept: plan v1\n>> nudge: arch | name the numbers behind the TTL", "PASS"] });
+    const room = r.create({ parallel: 1 });
+    room.resume();
+    await room.settled();
+    expect(room.docs()[0]).toMatchObject({ slug: "plan", version: 1, ready: 1 });
+    expect(room.state).not.toBe("paused");
+    const nudge = messages(room).find((e) => e.type === "message" && e.from === "chair");
+    expect(nudge).toMatchObject({ to: "arch", text: "name the numbers behind the TTL" });
+    // The nudge is answered privately, and only then may the room quiet down unpaused.
+    expect(messages(room).some((e) => e.type === "message" && e.from === "arch" && e.text.includes("p99"))).toBe(true);
+  });
+
+  it("the Chair's prompt lists a nudge no member has answered, and its roster says who can call tools", async () => {
+    const r = setup({
+      member: (a, n) => (a === "arch" && n === 1 ? ({ tools: [["doc_draft", { name: "plan", kind: "plan", text: V1 }]], say: "Drafted plan v1." } as never) : "PASS"),
+      chair: ["PASS", ">> nudge: arch | name the numbers behind the TTL", "PASS"],
+    });
+    const room = r.create({ parallel: 1 });
+    room.resume();
+    await room.settled();
+    await room.runChair("regular check-in");
+    await room.settled();
+    const nudge = messages(room).find((e) => e.type === "message" && e.from === "chair");
+    expect(nudge).toMatchObject({ to: "arch" });
+    await room.runChair("regular check-in");
+    await room.settled();
+    const prompt = r.calls.filter((c) => c.agent === "chair").at(-1)!.prompt;
+    expect(prompt).toContain(`Your private nudges no member has answered yet`);
+    expect(prompt).toContain(`#${nudge!.seq} arch: name the numbers behind the TTL`);
+    // The Chair sees its own nudge in recent activity (arch's view of it is private), and the roster names each harness's tools.
+    expect(prompt).toContain(`Recent activity (your private nudges and members' replies to you included)`);
+    expect(prompt).toMatch(/\(mock; room tools \(docs, dm, mail\)\)/);
+  });
+
+  it("an answered nudge drops off the Chair's list, but the exchange stays in its view", async () => {
+    const r = setup({ member: nudged, chair: ["PASS", ">> nudge: arch | name the numbers behind the TTL", "PASS"] });
+    const room = r.create({ parallel: 1 });
+    room.resume();
+    await room.settled();
+    await room.runChair("regular check-in");
+    await room.settled();
+    const last = r.calls.filter((c) => c.agent === "chair").at(-1)!.prompt;
+    expect(last).not.toContain("Your private nudges");
+    // The Chair isn't a member, so arch's answer landed in the room; the Chair's own nudge was private and stays visible to it.
+    expect(last).toContain("p99 reads are 2 s");
+    expect(last).toContain("→ arch (private)");
+  });
+});
+
 const BRIEF = "**What it is:** a plan for the cache; nothing is built yet.\n**What it says:**\n- use an LRU\n**If you approve:** someone still has to build it.";
+
 
 describe("the brief", () => {
   it("the assistant writes a plain-English brief of each version that comes up for review", async () => {
@@ -359,5 +420,60 @@ describe("review helpers", () => {
     ]);
     expect(unifiedDiff(V1, V2, 0)).toBe("- Use an LRU.\n+ Use an LRU with a 30 s TTL.");
     expect(changedSections(V1, V2)).toEqual(["Cache"]);
+  });
+});
+
+describe("prompt rules from the persona-prompt review", () => {
+  const view = { topic: "pick a cache", topics: [], docs: [], members: ["arch"] } as never;
+
+  it("members read before writing a document, defer to the merger, and don't echo the doc", () => {
+    const rules = memberRules(true);
+    expect(rules).toMatch(/read_doc on it right before/);
+    expect(rules).toMatch(/when someone else is the designated merger, post your section in chat instead/);
+    expect(rules).toMatch(/at most four bullets, never pasting the document into chat/);
+  });
+
+  it("members answer in one to three short paragraphs and back quantitative claims", () => {
+    const rules = memberRules(true);
+    expect(rules).toMatch(/one to three short paragraphs, under about 180 words unless someone asked for detail/);
+    expect(rules).toMatch(/Don't make a quantitative claim \(power, timings, costs\) without the assumptions or measurements behind it/);
+  });
+
+  it("the scribe deletes resolved and superseded items instead of summarizing them", () => {
+    const p = scribePrompt({ view, docs: [], recent: "(nothing)" });
+    expect(p).toMatch(/Delete what no longer holds instead of summarizing it/);
+    expect(p).toMatch(/a question closes \(and its open-questions\.md item goes\) when a suggestion is resolved, mail goes out, access is granted or a document is accepted/);
+    expect(p).toMatch(/a decision line superseded by a later one is replaced, not kept beside it/);
+    expect(p).toMatch(/open-questions\.md: only the questions still open/);
+  });
+
+  it("the Chair accepts only with every check closed, knows accept pauses the room, and checks the roster before reassigning", () => {
+    expect(CHAIR_SYSTEM).toMatch(/no check you or a member asked for is still open/);
+    expect(CHAIR_SYSTEM).toMatch(/pauses the room there/);
+    expect(CHAIR_SYSTEM).toMatch(/don't reassign work on that claim: check the roster first/);
+    const p = chairPrompt({ view, roster: "- arch (mock; room tools): 3 turns", signals: "none", recent: "(nothing)", reason: "check" });
+    expect(p).toContain("Members, with turns taken, the tools each harness can call, and when each last spoke:");
+    expect(p).toMatch(/>> accept[^\n]*the room pauses there/);
+  });
+
+  it("the Chair's prompt names its unanswered nudges", () => {
+    const p = chairPrompt({ view, roster: "- arch: 3 turns", signals: "none", recent: "(nothing)", reason: "check", nudges: "- #12 arch: name the numbers" });
+    expect(p).toContain("Your private nudges no member has answered yet");
+    expect(p).toContain("#12 arch: name the numbers");
+  });
+
+  it("personas say what they stay out of and who they hand that work to", () => {
+    const p = personaDraftPrompt({ line: "a power analyst", view, taken: [] });
+    expect(p).toMatch(/what they stay out of, naming who they hand that work to/);
+    const setup = setupPrompt({ repo: "/repo", members: [], channels: [], clis: ["mock"], personas: [], history: [] });
+    expect(setup).toMatch(/plus what they stay out of and who they hand that work to/);
+  });
+
+  it("a sole integrator confirms every owner's deliverables, and reused members must fit the task", () => {
+    const setup = setupPrompt({ repo: "/repo", members: [], channels: [], clis: ["mock"], personas: [], history: [] });
+    expect(setup).toMatch(/they list each source's owned deliverables and get each owner's confirmation before calling a merge complete/);
+    expect(setup).toMatch(/only when their persona fits this channel's task/);
+    expect(SETUP_SYSTEM).toMatch(/Keep idea generation and integration in separate seats where you can/);
+    expect(SETUP_SYSTEM).toMatch(/read each persona against this channel's actual task/);
   });
 });

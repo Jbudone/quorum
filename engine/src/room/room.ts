@@ -467,10 +467,10 @@ export class Room {
     return { line: bits.join(" · "), detail };
   }
 
-  /** The Chair agreed a version, or a revision finished: the room pauses for the human to review it. */
-  private readyForReview(slug: string, version: number, by: string): void {
+  /** The Chair agreed a version, or a revision finished: the room pauses for the human to review it (unless the same Chair reply still has checks running). */
+  private readyForReview(slug: string, version: number, by: string, pauses = true): void {
     this.log({ type: "doc.ready", slug, version, by });
-    this.pause(`ready for review: ${slug} v${version}`);
+    if (pauses) this.pause(`ready for review: ${slug} v${version}`);
     void this.writeBrief(slug, version);
   }
 
@@ -2341,17 +2341,32 @@ export class Room {
     const last = new Map<string, number>();
     for (const e of this.store.events()) if (e.type === "message") last.set(e.from, e.seq);
     return this.members()
-      .map((m) => `- ${m}: ${this.store.agentState(m).turns} turns, last spoke ${last.has(m) ? `at #${last.get(m)}` : "never"}`)
+      .map((m) => {
+        // What the member's harness can call, so the Chair needn't take a claim of a missing tool on faith.
+        const spec = this.spec(m);
+        return `- ${m} (${spec.cli}; ${this.o.transports(spec).supportsMcp ? "room tools (docs, dm, mail)" : "no room tools"}${spec.web ? "; web" : ""}): ${this.store.agentState(m).turns} turns, last spoke ${last.has(m) ? `at #${last.get(m)}` : "never"}`;
+      })
       .join("\n");
   }
 
-  /** What members can all see, for the Chair and scribe (no DMs or asides). */
-  private publicEvents(after: number, limit: number): string {
+  /** What members can all see, for the Chair and scribe (no DMs or asides). The Chair also sees its own private traffic (`who`). */
+  private publicEvents(after: number, limit: number, who = ""): string {
     const es = this.store
       .events()
       .slice(after)
-      .filter((e) => (e.type === "message" ? e.to === "room" : visibleTo("", e)) && e.type !== "pass" && e.type !== "docs.updated");
+      .filter((e) => (e.type === "message" ? e.to === "room" || (who && (e.from === who || e.to === who)) : visibleTo(who, e)) && e.type !== "pass" && e.type !== "docs.updated");
     return renderEvents(es.slice(-limit), this.focus()) || "(nothing yet)";
+  }
+
+  /** The Chair's private nudges no member has answered yet; a member speaking after its nudge is the answer. */
+  private openNudges(): { to: string; seq: number; text: string }[] {
+    const open = new Map<string, { seq: number; text: string }>();
+    for (const e of this.store.events()) {
+      if (e.type !== "message") continue;
+      if (e.from === "chair" && e.to !== "room") open.set(e.to, { seq: e.seq, text: e.text });
+      else if (e.from !== "chair" && open.has(e.from)) open.delete(e.from);
+    }
+    return [...open].map(([to, n]) => ({ to, ...n }));
   }
 
   runChair(reason: string): Promise<void> {
@@ -2359,16 +2374,26 @@ export class Room {
     return this.job("chair", async () => {
       const upTo = this.store.lastSeq;
       this.store.setMeta({ chairSeq: upTo });
+      const nudges = this.openNudges();
       const reply = await this.oneShot(
         "chair",
         "chair",
-        chairPrompt({ view: this.view(), roster: this.roster(), signals: describeSignals(this.signals()), recent: this.publicEvents(0, 40), reason }),
+        chairPrompt({
+          view: this.view(),
+          roster: this.roster(),
+          signals: describeSignals(this.signals()),
+          recent: this.publicEvents(0, 40, "chair"),
+          reason,
+          ...(nudges.length ? { nudges: nudges.map((n) => `- #${n.seq} ${n.to}: ${n.text}`).join("\n") } : {}),
+        }),
         CHAIR_SYSTEM,
         { signal: this.supportAbort.signal },
       );
       if (reply === undefined) return;
       const { prose, directives } = parseDirectives(reply, CHAIR_VERBS);
-      for (const d of directives) this.chairAction(d);
+      // An accept in a reply that also nudges must not pause the room on the very checks the nudges ask for.
+      const pauses = !directives.some((d) => d.verb === "nudge");
+      for (const d of directives) this.chairAction(d, pauses);
       if (prose && prose !== PASS) {
         this.log({ type: "message", from: "chair", to: "room", text: prose });
         this.floorCheck();
@@ -2376,7 +2401,7 @@ export class Room {
     });
   }
 
-  private chairAction(d: Directive): void {
+  private chairAction(d: Directive, pauses = true): void {
     try {
       switch (d.verb) {
         case "accept": {
@@ -2385,7 +2410,7 @@ export class Room {
           const version = Number((d.args[1] ?? "").replace(/^v/i, "")) || doc?.version;
           if (!doc || !version || version > doc.version || (doc.accepted ?? 0) >= version || (doc.ready ?? 0) >= version) return;
           // The Chair only puts an agreed version up for review; the human decides whether to accept it.
-          this.readyForReview(slug, version, "chair");
+          this.readyForReview(slug, version, "chair", pauses);
           return;
         }
         case "nudge": {

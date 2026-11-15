@@ -159,7 +159,7 @@ describe("Room tools", () => {
 });
 
 describe("Room support roles", () => {
-  it("the Chair posts, nudges, raises topics, proposes focus, and accepting a document pauses for review", async () => {
+  it("the Chair posts, nudges, raises topics, proposes focus; an accept beside a nudge leaves the room running", async () => {
     const r = setup({
       member: firstTurn("arch", [["doc_draft", { name: "plan", kind: "plan", text: "# Plan" }]], "drafted"),
       chair: [
@@ -180,8 +180,9 @@ describe("Room support roles", () => {
     // The Chair only puts the version up for review; it isn't accepted until the human says so.
     expect(room.docs()[0]).toMatchObject({ slug: "plan", ready: 1 });
     expect(room.docs()[0].accepted).toBeUndefined();
-    expect(room.state).toBe("paused");
-    expect(room.store.events().find((e) => e.type === "paused")).toMatchObject({ reason: "ready for review: plan v1" });
+    // The same reply nudges skeptic, so the accept puts the version up without pausing on its own open check.
+    expect(room.state).not.toBe("paused");
+    expect(room.store.events().filter((e) => e.type === "paused")).toEqual([]);
 
     await room.resolve(room.pending()[0].id, true);
     expect(room.focus()).toBe("rollout");
