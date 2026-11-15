@@ -226,11 +226,11 @@ export function highlightCardPrompt(o: { from: string; gist: string; text: strin
     o.topic ? `The discussion is about: ${o.topic}` : "",
     o.before ? `What it answered:\n\n${o.before}` : "",
     `${o.from}'s message (its highlight reads "${o.gist}"):\n\n${o.text.slice(0, 6000)}`,
-    `Write exactly this, in markdown, for someone who hasn't followed the discussion:
-- one paragraph of at most two short sentences (under 40 words): what ${o.from} found or proposed, and why it matters
-- then two or three bullets, the noteworthy specifics, each under twelve words
+    `Write exactly this, in markdown, for someone who hasn't followed the discussion — the shape below is a hard limit, and the counts are checked:
+- one paragraph first: at most two sentences, at most 40 words in total, saying what ${o.from} found or proposed and why it matters
+- then exactly three bullets, each at most twelve words: the noteworthy specifics
 - then, only if a picture makes it clearer (a flow, a before/after, a comparison), a tiny diagram in a code block: at most five lines, at most 44 characters wide, plain box-drawing or ASCII
-Nothing more: no headings, no bold labels, no message numbers, no file paths or line numbers. It's read in a few seconds.`,
+Nothing else: no headings, no bold labels, no message numbers, no file paths or line numbers. Count the sentences, words and bullets as you write; it's read in a few seconds.`,
   ]
     .filter(Boolean)
     .join("\n\n");
