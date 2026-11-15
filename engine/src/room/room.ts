@@ -1580,7 +1580,8 @@ export class Room {
     }
     const dominance = this.store.config().dominance ?? 8;
     const offered = free.filter((m) => (spoken.get(m) ?? 0) < dominance);
-    const direct: FloorPick[] = [];
+    // `direct` is the engine's own queue metadata: it rides on the pick, then is stripped before the floor event is logged.
+    const direct: (FloorPick & { direct?: boolean })[] = [];
     for (const e of fresh) {
       for (const m of mentioned(e, members)) {
         const asked = e.from === "human" || e.from === "chair";
