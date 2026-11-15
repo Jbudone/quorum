@@ -6,7 +6,7 @@
 //     tool results included
 //   - every project Quorum ran in: its whole .quorum/ (rooms' events.jsonl, council sessions, mail)
 //   - members' and support roles' own vendor transcripts: Claude and Codex runs in Quorum's neutral
-//     cwd, opencode sessions run as the `quorum` agent
+//     cwd, opencode sessions run as the `quorum` agent, Kimi Code sessions under ~/.kimi-code
 //
 // Raw copies go to ${XDG_DATA_HOME:-~/.local/share}/quorum/history/raw/, outside every repo, because
 // transcripts hold whatever went through a terminal (keys included). A file is only ever added to:
@@ -29,6 +29,7 @@ const PROJECTS = join(DATA, "projects.txt");
 const NEUTRAL_CWD = join(tmpdir(), "quorum-agent-cwd");
 const CLAUDE = join(homedir(), ".claude", "projects");
 const CODEX = join(homedir(), ".codex", "sessions");
+const KIMI = join(homedir(), ".kimi-code", "sessions");
 const OPENCODE = join(homedir(), ".local", "share", "opencode", "opencode.db");
 
 const args = process.argv.slice(2);
@@ -255,6 +256,53 @@ function renderCodex(file: string): Rendered {
   return { title: title || basename(file), started, ended, body };
 }
 
+/** A Kimi Code session, from its wire log: prompts, answers, thinking, one line per tool call. */
+function renderKimi(file: string): Rendered {
+  const body: string[] = [];
+  let title = "";
+  let started: string | undefined;
+  let ended: string | undefined;
+  const calls = new Map<string, string>();
+  readFileSync(file, "utf8")
+    .split("\n")
+    .forEach((line, i) => {
+      if (!line.trim()) return;
+      let j: any;
+      try {
+        j = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const L = `L${i + 1}`;
+      const ts = when(j.time ?? j.created_at);
+      if (j.time ?? j.created_at) {
+        started ??= ts;
+        ended = ts;
+      }
+      if (j.type !== "agent.message.appended") return;
+      const m = j.message?.message ?? {};
+      if (m.role === "user") {
+        const t = asText(m.content).trim();
+        if (!t) return;
+        title ||= oneLine(t, 80);
+        body.push(`## prompt · ${ts} · ${L}`, "", t, "");
+      } else if (m.role === "assistant") {
+        for (const c of m.content ?? []) {
+          if (c.type === "think" && c.think?.trim()) body.push("<details><summary>thinking</summary>", "", c.think.trim(), "", "</details>", "");
+          else if (c.type === "text" && c.text?.trim()) body.push(`## assistant · ${ts} · ${L}`, "", c.text.trim(), "");
+        }
+        for (const t of m.toolCalls ?? []) {
+          calls.set(t.id, t.name);
+          body.push(`> 🔧 ${t.name}: ${oneLine(String(t.arguments ?? ""), 200)} (${L})`);
+        }
+      } else if (m.role === "tool") {
+        const t = asText(m.content);
+        body.push(`> ↳ ${calls.get(m.toolCallId) ?? "tool"} ${lines(t)} lines (${L})`, "");
+      }
+    });
+  return { title: title || basename(file), started, ended, body };
+}
+
 /** An opencode session, from the rows the raw copy keeps. */
 function renderOpencode(dump: { session: any; messages: any[] }): Rendered {
   const body: string[] = [];
@@ -445,6 +493,23 @@ function memberSessions(who: ReturnType<typeof attribution>) {
     const r = renderCodex(raw);
     if (changed || !existsSync(out)) writeRendered(out, r, raw, label(id, "Codex"));
     record("member (codex)", r, out);
+  }
+  // Kimi: session dirs under a workspace (`wd_<cwd>_<hash>`); Quorum's run in its neutral cwd,
+  // and anything else only if Quorum logged its id.
+  for (const wd of ls(KIMI)) {
+    for (const s of ls(join(KIMI, wd))) {
+      const wires = walk(join(KIMI, wd, s)).filter((p) => p.endsWith("wire.jsonl"));
+      const main = wires.find((p) => p.endsWith(join("agents", "main", "wire.jsonl")));
+      if (!main) continue;
+      if (!wd.startsWith(`wd_${basename(NEUTRAL_CWD)}_`) && !who.has(s)) continue;
+      let changed = false;
+      for (const f of wires) changed = keep(f, join(RAW, "members", "kimi", s, `${basename(dirname(f))}.jsonl`)) || changed;
+      const raw = join(RAW, "members", "kimi", s, "main.jsonl");
+      const out = memberOut(who, s, "kimi");
+      const r = renderKimi(raw);
+      if (changed || !existsSync(out)) writeRendered(out, r, raw, label(s, "Kimi"));
+      record("member (kimi)", r, out);
+    }
   }
   // opencode: sessions run as Quorum's `quorum` agent, or whose id Quorum logged.
   if (!existsSync(OPENCODE)) return;
