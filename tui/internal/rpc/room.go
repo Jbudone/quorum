@@ -169,7 +169,7 @@ type (
 		Model   string `json:"model,omitempty"`
 		Role    string `json:"role,omitempty"`
 		Persona string `json:"persona,omitempty"`
-		Web     bool   `json:"web,omitempty"`
+		Web     *bool  `json:"web,omitempty"`
 	}
 	RoomStateEvent struct {
 		State  string `json:"state"` // paused | running | idle

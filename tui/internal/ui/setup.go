@@ -721,10 +721,10 @@ func (a *App) planFormView(height int) string {
 	return lipgloss.NewStyle().Padding(0, 2).Height(height).MaxHeight(height).Render(strings.Join(lines, "\n"))
 }
 
-// webTag marks a member who may search the web.
-func webTag(on bool, th theme.Theme) string {
-	if !on {
+// webTag marks a member kept off the web (the rest may search and fetch by default).
+func webTag(web *bool, th theme.Theme) string {
+	if web == nil || *web {
 		return ""
 	}
-	return fg(th.Info).Render(" +web")
+	return fg(th.Info).Render(" -web")
 }

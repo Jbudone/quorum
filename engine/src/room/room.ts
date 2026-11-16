@@ -886,7 +886,8 @@ export class Room {
     if ((SUPPORT_ROLES as string[]).includes(id)) return { id, ...c.support[id as Exclude<SupportRole, "floor">] };
     const a = [...c.agents, ...(c.left ?? [])].find((x) => x.id === id);
     if (!a) throw new Error(`unknown member "${id}"`);
-    return { id, cli: a.cli, model: a.model, ...(a.web ? { web: true } : {}) };
+    // The web is on for members unless a spec says otherwise; support roles never get it.
+    return { id, cli: a.cli, model: a.model, web: a.web !== false };
   }
 
   // ---- control ----
@@ -1285,15 +1286,15 @@ export class Room {
     }
   }
 
-  /** Lets one member search and fetch the web from its next turn, or takes that away. */
+  /** Takes one member off the web from its next turn, or puts it back on. */
   setWeb(id: string, on: boolean, by: string): void {
     const c = this.store.config();
     const spec = c.agents.find((a) => a.id === id);
     if (!spec) throw new Error(`no member "${id}"`);
-    if (Boolean(spec.web) === on) return;
+    if ((spec.web !== false) === on) return;
     const next: AgentSpec = { ...spec };
-    if (on) next.web = true;
-    else delete next.web;
+    if (on) delete next.web;
+    else next.web = false;
     this.store.setRoster(c.agents.map((a) => (a.id === id ? next : a)), c.left ?? []);
     this.log({ type: "agent.web", agent: id, on, by });
   }
@@ -1321,7 +1322,7 @@ export class Room {
         this.allowRead(args[0], "human");
         return;
       case "web":
-        this.setWeb(args[0], true, "human");
+        this.setWeb(args[0], false, "human");
         return;
       case "steer":
         this.post(args[0]);
@@ -2344,7 +2345,7 @@ export class Room {
       .map((m) => {
         // What the member's harness can call, so the Chair needn't take a claim of a missing tool on faith.
         const spec = this.spec(m);
-        return `- ${m} (${spec.cli}; ${this.o.transports(spec).supportsMcp ? "room tools (docs, dm, mail)" : "no room tools"}${spec.web ? "; web" : ""}): ${this.store.agentState(m).turns} turns, last spoke ${last.has(m) ? `at #${last.get(m)}` : "never"}`;
+        return `- ${m} (${spec.cli}; ${this.o.transports(spec).supportsMcp ? "room tools (docs, dm, mail)" : "no room tools"}${spec.web === false ? "; offline" : ""}): ${this.store.agentState(m).turns} turns, last spoke ${last.has(m) ? `at #${last.get(m)}` : "never"}`;
       })
       .join("\n");
   }

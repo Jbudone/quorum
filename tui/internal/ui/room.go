@@ -433,7 +433,8 @@ func (r *roomModel) record(e rpc.RoomEvent) {
 	case "agent.web":
 		for i := range r.agents {
 			if r.agents[i].ID == e.Agent {
-				r.agents[i].Web = e.On
+				on := e.On
+				r.agents[i].Web = &on
 			}
 		}
 	case "agent.left":
@@ -609,7 +610,7 @@ func suggestionLabel(s rpc.RoomEvent) string {
 	case "read":
 		return "let everyone read " + args
 	case "web":
-		return "let " + args + " search the web"
+		return "take the web away from " + args
 	case "pointer":
 		return "tell the project's agents about Quorum mail (add a note to " + args + ")"
 	}
@@ -667,8 +668,8 @@ Typing works as in a terminal: ctrl+a/e start/end, ctrl+u/k delete to start/end,
 ctrl+w delete word, alt+b/f by word, alt+enter new line.
   /read <path>…     set the reading list members work through (folders or files);
                     a folder outside the project lets everyone read it
-  /web <member>     let one member search the web (members are offline otherwise);
-                    /web off <member> takes it back
+  /web off <member>   take one member off the web (members are online otherwise);
+                    /web <member> puts it back
   /focus <topic>    move the focus           /close <topic>   /raise <title>
   /topics           list topics              /doc <name>      open a document
   /add <member> <cli> [model]   (quick add)   /remove <member>   /rejoin <member>
@@ -770,11 +771,11 @@ func (r *roomModel) parseRoomInput(in string) roomCommand {
 			on, f = false, f[1:]
 		}
 		if len(f) != 1 || !r.isMember(f[0]) {
-			return roomCommand{err: "/web takes a member, e.g. /web lit-scout (or /web off lit-scout); it lets that member search the web"}
+			return roomCommand{err: "/web takes a member, e.g. /web off lit-scout; it takes that member off the web (or /web lit-scout to put it back)"}
 		}
 		echo := f[0] + " can search the web from its next turn."
 		if !on {
-			echo = f[0] + " is offline again."
+			echo = f[0] + " is offline from its next turn."
 		}
 		return roomCommand{method: "room.web", params: map[string]any{"id": f[0], "on": on}, echo: echo}
 	case strings.HasPrefix(in, "/read"):

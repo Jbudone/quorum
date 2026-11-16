@@ -13,7 +13,7 @@ export interface AgentSpec {
   model?: string;
   /** Persona file name (without .md) from the personas directory. */
   persona: string;
-  /** May search and fetch the web (off by default; the human grants it per member). */
+  /** Set to false to keep this member off the web; members may search and fetch it by default. */
   web?: boolean;
 }
 

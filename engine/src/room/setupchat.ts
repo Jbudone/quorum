@@ -98,7 +98,7 @@ export class SetupChat {
     const known = new Map(ws.members().map((m) => [m.id, m]));
     return p.members.map((m) => {
       const old = known.get(m.id);
-      const web = m.web ? { web: true } : {};
+      const web = m.web === false ? { web: false } : {};
       if (old && !m.persona) return { id: old.id, persona: old.persona, cli: (m.cli as CliName) ?? old.cli, ...((m.model ?? old.model) ? { model: m.model ?? old.model } : {}), ...web };
       const cli = (m.cli ?? old?.cli) as CliName | undefined;
       if (!cli || !this.o.clis.includes(cli)) throw new Error(`${m.id} needs a CLI from ${this.o.clis.join(", ")}`);

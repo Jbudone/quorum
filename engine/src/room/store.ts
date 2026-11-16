@@ -67,7 +67,7 @@ export type RoomEventBody =
   | { type: "agent.joined"; agent: string; persona: string; cli: CliName; model?: string }
   | { type: "agent.left"; agent: string; memo?: string }
   /** A member (or support role) moved to another harness or model; its memory stays, its vendor session doesn't. */
-  /** A member allowed (or no longer allowed) to search and fetch the web. */
+  /** A member taken off the web (or put back on it). */
   | { type: "agent.web"; agent: string; on: boolean; by: string }
   | { type: "agent.swapped"; agent: string; cli: CliName; model?: string; was: { cli: CliName; model?: string } }
   | { type: "access.granted"; path: string; by: string }

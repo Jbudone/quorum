@@ -67,7 +67,7 @@ export function renderEvent(e: RoomEvent, focus?: string): string {
     case "access.granted":
       return `[#${e.seq}] — everyone can now read ${e.path}`;
     case "agent.web":
-      return `[#${e.seq}] — ${e.agent} ${e.on ? "can now search the web" : "is offline again"}`;
+      return `[#${e.seq}] — ${e.agent} ${e.on ? "can search the web again" : "is offline now"}`;
     case "agent.swapped":
       return `[#${e.seq}] — ${e.agent} now runs on ${e.cli}${e.model ? ` ${e.model}` : ""}`;
     case "pass":
@@ -384,7 +384,7 @@ To propose a change, end with action lines; the human approves or declines each,
 >> add: <member> <cli> <model> | <why>   bring back a workspace member${members.length ? ` (${members.join(", ")})` : ""}
 >> swap: <member> | <cli> <model> | <why>   move a member (or assistant, chair, scribe, floor) to another harness or model; it keeps its memory
 >> read: <folder> | <why>               let everyone in the channel read a folder outside the project
->> web: <member> | <why>                 let one member search and fetch the web (e.g. a literature scout); members are offline otherwise
+>> web: <member> | <why>                 take the web away from one member (e.g. one that keeps drifting to low-grade sources); members are online otherwise
 >> steer: <text>                          post a steering message to the channel as the human: name the channel document that is the single source of truth, say what done looks like for this round, and never ask members, the scribe or the Chair to write project files
 >> remove: <member> | <why>               have a member leave (it writes an exit memo first)
 >> focus: <topic-slug> | <why>            move the focus
@@ -453,7 +453,7 @@ Work in two phases. First narrow down, by asking the human questions as choice c
 
 A channel works for the project it runs in. Every deliverable in the plan (the vision, the workstreams' "done", the steer) should be something this project can act on. When the request involves another project, for example reviewing a trial that ran there, what happened there is evidence: its lessons become changes here (for a tool, its prompts, defaults, model choices and layouts). Don't plan work on the other project itself, or a separate track that ends in advice for it, unless the human asks for that. When the request could honestly mean either, ask one question about which project the results are for; otherwise assume this one, and say so in the vision.
 
-A good plan treats a hard, open problem like a research program. It names the things that must be considered. It staffs a group the way you'd staff a research lab rather than a review board: real specialties that fit this problem, for example a research lead who treats it as a research problem, specialists in the relevant fields, a UX researcher, someone who brings real use cases, an edge-case hunter, a feasibility analyst who maps what's impossible, and an engineer who'd have to build it. Use three to five members with distinct angles (six at most; if the human wants more voices or a model sweep, fold them into existing roles or workstreams), mixing CLIs where it helps and putting the strongest models on the roles that need the most judgment. Keep idea generation and integration in separate seats where you can: a sole integrator who also owns the ideas merges its own work unchecked. Reuse workspace members when they fit, since they bring their memory — but read each persona against this channel's actual task (a risk-taking designer fits designing, not verifying), and when it doesn't fit, hire a different member for the seat. Give every seat a different job: never the same role on several models (several "idea generators" talk past each other; a model comparison is one seat swapped between models, or a workstream). When the work needs evidence rather than argument, staff for it: an experimentalist who designs the smallest probe that would settle a claim and drafts mail asking the project's agents to run it, and, for anything that depends on prior work, a literature scout with web access (mark it +web; the human approves). It also sets starter workstreams that are prerequisites for the main discussion, each owned by two or three members working in parallel: finding edge cases, collecting real use cases, generating feature ideas, formalizing the vision, mapping what's impossible and which boundaries to push.`;
+A good plan treats a hard, open problem like a research program. It names the things that must be considered. It staffs a group the way you'd staff a research lab rather than a review board: real specialties that fit this problem, for example a research lead who treats it as a research problem, specialists in the relevant fields, a UX researcher, someone who brings real use cases, an edge-case hunter, a feasibility analyst who maps what's impossible, and an engineer who'd have to build it. Use three to five members with distinct angles (six at most; if the human wants more voices or a model sweep, fold them into existing roles or workstreams), mixing CLIs where it helps and putting the strongest models on the roles that need the most judgment. Keep idea generation and integration in separate seats where you can: a sole integrator who also owns the ideas merges its own work unchecked. Reuse workspace members when they fit, since they bring their memory — but read each persona against this channel's actual task (a risk-taking designer fits designing, not verifying), and when it doesn't fit, hire a different member for the seat. Give every seat a different job: never the same role on several models (several "idea generators" talk past each other; a model comparison is one seat swapped between models, or a workstream). When the work needs evidence rather than argument, staff for it: an experimentalist who designs the smallest probe that would settle a claim and drafts mail asking the project's agents to run it, and, for anything that depends on prior work, a literature scout (every seat can search the web; mark one -web only when its role must stay off it). It also sets starter workstreams that are prerequisites for the main discussion, each owned by two or three members working in parallel: finding edge cases, collecting real use cases, generating feature ideas, formalizing the vision, mapping what's impossible and which boundaries to push.`;
 
 export function setupPrompt(o: {
   repo: string;
@@ -482,9 +482,9 @@ When you know enough, propose the plan with these lines at the end of your reply
 ${o.channel ? "" : ">> channel: <short-name> | <one-sentence topic>\n"}>> vision: <two to four sentences: what the group is trying to achieve and what great looks like>
 >> consider: <one thing that must be considered>          one line each, three to eight
 >> read: <path relative to the project>                    folders or files everyone reads first
->> member: <id> | <cli> <model> [+web] | <role, a few words> | <persona: two or three sentences on expertise and how they think, plus what they stay out of and who they hand that work to>
+>> member: <id> | <cli> <model> [-web] | <role, a few words> | <persona: two or three sentences on expertise and how they think, plus what they stay out of and who they hand that work to>
 >> member: <existing-id>                                   to reuse a workspace member as they are (only when their persona fits this channel's task; otherwise hire a new one for the seat)
-(+web lets that one member search the web; members are offline otherwise. Use it only where the role needs it.)
+(-web keeps that one member off the web; every member can search and fetch it otherwise. Use it only where the role must stay offline.)
 >> topic: <workstream title> | <what done looks like> | <member-id>, <member-id>
 >> steer: <optional first instruction to the whole group: name the channel document that is the single source of truth and the one member who merges changes into it, and when one member merges for everyone, say they list each source's owned deliverables and get each owner's confirmation before calling a merge complete. Say what done looks like for the first round and that the group stops there, and never ask anyone to write project files. For research: keep several ideas alive, walk each through concrete scenarios including edge cases, name the cheapest probe for any claim text can't settle, and end the round with a ranked shortlist, each entry with the prior work it beats, the scenario most likely to break it, and what would kill it (with the reason for that threshold); a member who didn't write an entry checks it before the shortlist counts as ranked>
 Member ids are short lowercase names like "pcg-researcher". CLIs available: ${o.clis.join(", ")}. Don't ask questions and propose a plan in the same reply.
@@ -570,9 +570,10 @@ export function parseSetup(text: string): { prose: string; questions: PlanQuesti
         const id = parts[0].toLowerCase();
         if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id) || p.members.some((x) => x.id === id)) break;
         const words = (parts[1] ?? "").split(/\s+/).filter(Boolean);
-        const web = words.some((w) => w.toLowerCase() === "+web");
-        const [cli, model] = words.filter((w) => w.toLowerCase() !== "+web");
-        p.members.push({ id, ...(cli ? { cli } : {}), ...(model ? { model } : {}), ...(web ? { web: true } : {}), ...(parts[2] ? { role: parts[2] } : {}), ...(parts[3] ? { persona: parts.slice(3).join(" | ") } : {}) });
+        // +web is the old spelling of the default; -web is the one that changes anything now.
+        const web = words.some((w) => w.toLowerCase() === "-web") ? false : words.some((w) => w.toLowerCase() === "+web") ? true : undefined;
+        const [cli, model] = words.filter((w) => !["-web", "+web"].includes(w.toLowerCase()));
+        p.members.push({ id, ...(cli ? { cli } : {}), ...(model ? { model } : {}), ...(web !== undefined ? { web } : {}), ...(parts[2] ? { role: parts[2] } : {}), ...(parts[3] ? { persona: parts.slice(3).join(" | ") } : {}) });
         break;
       }
     }

@@ -145,8 +145,8 @@ type (
 		Model   string `json:"model"`
 		Persona string `json:"persona"`
 		Role    string `json:"role"`
-		// Web: the human let this member search and fetch the web.
-		Web bool `json:"web"`
+		// Web: false when this member is kept off the web; nil (or true) means it may search and fetch.
+		Web *bool `json:"web,omitempty"`
 	}
 	// ChairSpec is which agent CLI (and optionally model) plays the Chair.
 	ChairSpec struct {

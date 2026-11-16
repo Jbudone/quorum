@@ -200,9 +200,9 @@ func renderFeedItem(r *roomModel, it *feedItem, th theme.Theme, width int) strin
 	case "workstream.closed":
 		out = event("✓", th.OK, fmt.Sprintf("workstream #%d closed", e.Thread))
 	case "agent.web":
-		what := " can now search the web"
+		what := " can search the web again"
 		if !e.On {
-			what = " is offline again"
+			what = " is offline now"
 		}
 		out = event("⌕", th.Info, e.Agent+what)
 	case "doc.exported":
