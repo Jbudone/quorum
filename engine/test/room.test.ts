@@ -492,6 +492,30 @@ describe("Threads", () => {
     expect(room.store.agentState(`skeptic@t${q.seq}`)).toMatchObject({ sessionId: "skeptic-session" });
     expect(() => room.post("x", "room", 2)).toThrow(/no message #2/);
   });
+
+  it("shows a member in a side thread the reading list the record claims it read", async () => {
+    // Regression: memberThread dropped the reading list while turn() still stamped readAt/readList,
+    // so a fresh thread turn worked blind and the audit trail said otherwise.
+    const r = setup({
+      floor: (c) => (c.thread && lastFrom(c) === "human" ? [{ agent: "skeptic", why: "knows" }] : []),
+      member: () => "ok",
+    });
+    const room = r.create();
+    mkdirSync(join(r.repo, "docs"));
+    writeFileSync(join(r.repo, "docs", "plan.md"), "# the plan");
+    room.setReading(["docs/plan.md"]);
+    room.resume();
+    await room.settled();
+    r.calls.length = 0;
+
+    const q = room.post("What does the plan say?", "room", "new");
+    await room.settled();
+    const prompt = r.memberCalls().find((c) => c.agent === "skeptic")!.prompt;
+    expect(prompt).toContain("You're in a side thread");
+    expect(prompt).toContain("reading list");
+    expect(prompt).toContain("docs/plan.md");
+    expect(room.store.agentState(`skeptic@t${q.seq}`)).toMatchObject({ readAt: expect.any(Number) });
+  });
 });
 
 describe("Floor tags", () => {

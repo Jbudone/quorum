@@ -2140,7 +2140,7 @@ export class Room {
     if (floor.thread) {
       const { root } = this.thread(floor.thread);
       const thread = events.filter((e) => e.type === "message" && e.thread === floor.thread && e.seq !== floor.thread && (!st.sessionId || e.seq > st.lastRead));
-      return memberThread({ agent, view, digest: this.digest(), root, thread, tools, floor, fresh: !st.sessionId });
+      return memberThread({ agent, view, digest: this.digest(), reading, root, thread, tools, floor, fresh: !st.sessionId });
     }
     const seen = events.filter((e) => visibleTo(agent, e) && !MEMBER_NOISE.has(e.type) && inMain(e));
     // The reading list is mentioned on a fresh start, or when something on it changed.

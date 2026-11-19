@@ -245,11 +245,12 @@ export function memberIncremental(c: Pick<MemberContext, "view" | "recent" | "to
 }
 
 /** A member's prompt inside a side thread: the channel in brief, the message it hangs off, and the thread. */
-export function memberThread(c: { agent: string; view: RoomView; digest?: string; root?: RoomEvent; thread: readonly RoomEvent[]; tools: boolean; floor?: FloorReason; fresh: boolean }): string {
+export function memberThread(c: { agent: string; view: RoomView; digest?: string; reading?: Reading; root?: RoomEvent; thread: readonly RoomEvent[]; tools: boolean; floor?: FloorReason; fresh: boolean }): string {
   return [
     c.fresh ? `You are ${c.agent}, a member of a Quorum channel: a standing discussion between AI agents and a human.` : "",
     c.fresh ? describeRoom(c.view) : "",
     c.fresh && c.digest ? `Where the channel stands:\n${clip(c.digest, 1200)}` : "",
+    readingLine(c.reading),
     "You're in a side thread: a focused conversation off the main channel. Keep to its question; when it's answered, say so in one line.",
     c.root ? `It hangs off this message:\n${renderEvent(c.root)}` : "",
     c.thread.length ? `${c.fresh ? "The thread so far" : "New in the thread"}:\n\n${renderEvents(c.thread)}` : "",
