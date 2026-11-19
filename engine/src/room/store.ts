@@ -105,6 +105,8 @@ export type MessageEvent = Extract<RoomEvent, { type: "message" }>;
 export interface SupportSpec {
   cli: CliName;
   model?: string;
+  /** The assistant searches and fetches the web unless this says false; the other support roles work without tools. */
+  web?: boolean;
 }
 
 export interface RoomConfig {

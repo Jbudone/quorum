@@ -34,9 +34,17 @@ describe("ClaudeTransport.buildArgs", () => {
     expect(a).toContain("--strict-mcp-config");
     expect(a.slice(a.indexOf("--tools"), a.indexOf("--tools") + 2)).toEqual(["--tools", "Read,Grep,Glob"]);
   });
-  it("adds web search and fetch only for a member granted the web", () => {
+  it("adds web search and fetch only for a member granted the web, and pre-approves them", () => {
     const a = t.buildArgs({ web: true });
     expect(a[a.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,WebSearch,WebFetch");
+    // Exposure alone gets denied headless, where nobody can answer a permission prompt.
+    expect(a[a.indexOf("--allowedTools") + 1]).toBe("WebSearch,WebFetch");
+    const off = t.buildArgs();
+    expect(off).not.toContain("--allowedTools");
+  });
+  it("pre-approves the room's mcp tools alongside the web ones", () => {
+    const a = t.buildArgs({ web: true, mcp: { name: "quorum", command: "node", args: [], env: {} } });
+    expect(a[a.indexOf("--allowedTools") + 1]).toBe("WebSearch,WebFetch,mcp__quorum");
   });
   it("turns every tool off for calls that need none", () => {
     const a = t.buildArgs({ noTools: true });

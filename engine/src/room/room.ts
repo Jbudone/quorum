@@ -883,10 +883,10 @@ export class Room {
   private spec(id: string): { id: string; cli: CliName; model?: string; web?: boolean } {
     const c = this.store.config();
     if (id === "floor") return { id, ...(c.support.floor ?? c.support.scribe) };
-    if ((SUPPORT_ROLES as string[]).includes(id)) return { id, ...c.support[id as Exclude<SupportRole, "floor">] };
+    if ((SUPPORT_ROLES as string[]).includes(id)) return { id, ...c.support[id as Exclude<SupportRole, "floor">], ...(id === "assistant" && c.support.assistant.web !== false ? { web: true } : {}) };
     const a = [...c.agents, ...(c.left ?? [])].find((x) => x.id === id);
     if (!a) throw new Error(`unknown member "${id}"`);
-    // The web is on for members unless a spec says otherwise; support roles never get it.
+    // The web is on for members unless a spec says otherwise; of the support roles only the assistant works with tools.
     return { id, cli: a.cli, model: a.model, web: a.web !== false };
   }
 
@@ -1286,9 +1286,18 @@ export class Room {
     }
   }
 
-  /** Takes one member off the web from its next turn, or puts it back on. */
+  /** Takes one member — or the assistant — off the web from its next turn, or puts it back on. */
   setWeb(id: string, on: boolean, by: string): void {
     const c = this.store.config();
+    if (id === "assistant") {
+      if ((c.support.assistant.web !== false) === on) return;
+      const next: SupportSpec = { ...c.support.assistant };
+      if (on) delete next.web;
+      else next.web = false;
+      this.store.setSupport("assistant", next);
+      this.log({ type: "agent.web", agent: id, on, by });
+      return;
+    }
     const spec = c.agents.find((a) => a.id === id);
     if (!spec) throw new Error(`no member "${id}"`);
     if ((spec.web !== false) === on) return;
@@ -2297,10 +2306,10 @@ export class Room {
     let failed: string | undefined;
     // Floor, scribe and Chair work from the transcript in their prompt; reading files only costs time.
     const toolless = id === "floor" || id === "scribe" || id === "chair";
-    const system = toolless ? systemPrompt : `${systemPrompt}\n\n${accessNote(this.o.repo, this.dirs(), id === "assistant")}`;
+    const system = toolless ? systemPrompt : `${systemPrompt}\n\n${accessNote(this.o.repo, this.dirs(), id === "assistant", Boolean(spec.web))}`;
     const traced = this.trace(id, this.personas.has(id.split("@")[0]) ? "member" : "support", purpose, spec, system, prompt, Boolean(sessionId));
     try {
-      for await (const e of this.o.transports(spec).send(prompt, { cwd: this.o.repo, dirs: this.dirs(), systemPrompt: system, readOnly: true, ...(toolless ? { noTools: true } : {}), sessionId, signal })) {
+      for await (const e of this.o.transports(spec).send(prompt, { cwd: this.o.repo, dirs: this.dirs(), systemPrompt: system, readOnly: true, ...(toolless ? { noTools: true } : {}), ...(spec.web ? { web: true } : {}), sessionId, signal })) {
         if (e.type === "text") {
           text += e.delta;
           onDelta?.(e.delta);

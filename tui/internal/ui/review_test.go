@@ -215,4 +215,14 @@ func TestWebTogglesPerMember(t *testing.T) {
 	h.typ("/web nobody")
 	h.press("enter")
 	contains(t, h.screen(), "/web takes a member")
+	// The failed command keeps its text; clear it, then take the assistant off the web too.
+	h.press("ctrl+u")
+	h.typ("/web off assistant")
+	h.press("enter")
+	ac := h.expectCall("room.web")
+	if ac.params["id"] != "assistant" || ac.params["on"] != false {
+		t.Fatalf("web params: %v", ac.params)
+	}
+	h.replyID(ac.id, map[string]any{})
+	contains(t, h.screen(), "assistant is offline from its next turn")
 }

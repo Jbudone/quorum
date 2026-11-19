@@ -363,6 +363,34 @@ describe("the web", () => {
     expect(room.store.config().agents.find((a) => a.id === "skeptic")?.web).toBe(false);
   });
 
+  it("is on for the assistant by default, who is told the same rules", async () => {
+    const r = setup({ assistant: ["Nothing to flag."] });
+    const room = r.create();
+    await room.ask("where do things stand?");
+    const a = r.calls.find((c) => c.agent === "assistant")!;
+    expect(a.opts?.web).toBe(true);
+    expect(a.opts?.systemPrompt).toContain("never put project contents into a URL");
+  });
+
+  it("the human can take it away from the assistant for a room, and put it back", async () => {
+    const r = setup({ assistant: ["Nothing to flag.", "Nothing to flag."] });
+    const room = r.create();
+    room.setWeb("assistant", false, "human");
+    expect(room.store.config().support.assistant.web).toBe(false);
+    await room.ask("where do things stand?");
+    const a = r.calls.find((c) => c.agent === "assistant")!;
+    expect(a.opts?.web).toBeUndefined();
+    expect(a.opts?.systemPrompt).not.toContain("search and fetch the web");
+    room.setWeb("assistant", true, "human");
+    await room.ask("and now?");
+    expect(r.calls.filter((c) => c.agent === "assistant").at(-1)?.opts?.web).toBe(true);
+    expect(room.store.config().support.assistant.web).toBeUndefined();
+    expect(room.store.events().filter((e) => e.type === "agent.web")).toMatchObject([
+      { agent: "assistant", on: false, by: "human" },
+      { agent: "assistant", on: true, by: "human" },
+    ]);
+  });
+
   it("a plan can mark a seat -web, and the old +web still parses", () => {
     const off = parseSetup(">> channel: c | t\n>> member: hermit | claude sonnet -web | Formal verifier | Proves things offline.");
     expect(off.proposal?.members[0]).toMatchObject({ id: "hermit", cli: "claude", model: "sonnet", web: false });

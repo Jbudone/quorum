@@ -668,8 +668,8 @@ Typing works as in a terminal: ctrl+a/e start/end, ctrl+u/k delete to start/end,
 ctrl+w delete word, alt+b/f by word, alt+enter new line.
   /read <path>…     set the reading list members work through (folders or files);
                     a folder outside the project lets everyone read it
-  /web off <member>   take one member off the web (members are online otherwise);
-                    /web <member> puts it back
+  /web off <member>   take one member (or the assistant) off the web (they are
+                    online otherwise); /web <member> puts it back
   /focus <topic>    move the focus           /close <topic>   /raise <title>
   /topics           list topics              /doc <name>      open a document
   /add <member> <cli> [model]   (quick add)   /remove <member>   /rejoin <member>
@@ -770,8 +770,8 @@ func (r *roomModel) parseRoomInput(in string) roomCommand {
 		if len(f) == 2 && f[0] == "off" {
 			on, f = false, f[1:]
 		}
-		if len(f) != 1 || !r.isMember(f[0]) {
-			return roomCommand{err: "/web takes a member, e.g. /web off lit-scout; it takes that member off the web (or /web lit-scout to put it back)"}
+		if len(f) != 1 || (!r.isMember(f[0]) && f[0] != "assistant") {
+			return roomCommand{err: "/web takes a member or the assistant, e.g. /web off lit-scout; it takes them off the web (or /web lit-scout to put it back)"}
 		}
 		echo := f[0] + " can search the web from its next turn."
 		if !on {

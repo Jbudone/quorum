@@ -88,6 +88,10 @@ export class ClaudeTransport implements AgentTransport {
     ];
     // An empty --tools value disables everything; read-only means search/read tools only.
     args.push("--tools", opts.noTools ? "" : opts.readOnly === false ? "default" : `Read,Grep,Glob${opts.web ? ",WebSearch,WebFetch" : ""}`);
+    // Exposure isn't permission: headless turns can't answer a permission prompt, so the web tools
+    // (like MCP's) must also be pre-approved or every call comes back denied.
+    const allowed = [...(opts.web && !opts.noTools ? ["WebSearch", "WebFetch"] : []), ...(opts.mcp ? [`mcp__${opts.mcp.name}`] : [])];
+    if (allowed.length) args.push("--allowedTools", allowed.join(","));
     if (this.o.model) args.push("--model", this.o.model);
     const system = [opts.systemPrompt, opts.cwd && `The project under discussion is at ${opts.cwd}.`]
       .filter(Boolean)
@@ -99,8 +103,6 @@ export class ClaudeTransport implements AgentTransport {
     if (opts.mcp) {
       const { name, command, args: a, env } = opts.mcp;
       args.push("--mcp-config", JSON.stringify({ mcpServers: { [name]: { command, args: a, env } } }));
-      // Headless turns can't answer permission prompts, so the server's tools are pre-approved.
-      args.push("--allowedTools", `mcp__${name}`);
     }
     return args;
   }
